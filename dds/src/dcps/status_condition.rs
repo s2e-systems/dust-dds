@@ -60,7 +60,9 @@ impl Default for DcpsStatusCondition {
 
 impl DcpsStatusCondition {
     pub fn add_communication_state(&mut self, state: StatusKind) {
-        self.status_changes.push(state);
+        if !self.status_changes.contains(&state) {
+            self.status_changes.push(state);
+        }
         if self.get_trigger_value() {
             for w in self.registered_notifications.drain(..) {
                 // Do not care if there is no channel waiting for response
@@ -96,5 +98,31 @@ impl DcpsStatusCondition {
         } else {
             self.registered_notifications.push(notification_sender);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_status_is_a_single_active_state() {
+        let mut condition = DcpsStatusCondition::default();
+        for _ in 0..1_000_000 {
+            condition.add_communication_state(StatusKind::DataOnReaders);
+        }
+        assert_eq!(condition.status_changes.len(), 1);
+        assert!(condition.get_trigger_value());
+        condition.remove_communication_state(StatusKind::DataOnReaders);
+        assert!(!condition.get_trigger_value());
+        let (sender, receiver) = crate::dcps::channels::notification::notification();
+        condition.register_notification(sender);
+        condition.add_communication_state(StatusKind::DataOnReaders);
+        futures::executor::block_on(receiver).unwrap();
+        condition.add_communication_state(StatusKind::DataAvailable);
+        condition.remove_communication_state(StatusKind::DataOnReaders);
+        assert!(condition.get_trigger_value());
+        condition.remove_communication_state(StatusKind::DataAvailable);
+        assert!(!condition.get_trigger_value());
     }
 }
