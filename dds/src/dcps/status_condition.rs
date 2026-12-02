@@ -28,7 +28,7 @@ pub enum StatusConditionEntity {
 
 pub struct DcpsStatusCondition {
     enabled_statuses: StatusMask,
-    status_changes: Vec<StatusKind>,
+    status_changes: StatusMask,
     registered_notifications: Vec<NotificationSender>,
 }
 
@@ -52,7 +52,7 @@ impl Default for DcpsStatusCondition {
             ]
             .iter()
             .collect(),
-            status_changes: Vec::new(),
+            status_changes: StatusMask::default(),
             registered_notifications: Vec::new(),
         }
     }
@@ -60,9 +60,7 @@ impl Default for DcpsStatusCondition {
 
 impl DcpsStatusCondition {
     pub fn add_communication_state(&mut self, state: StatusKind) {
-        if !self.status_changes.contains(&state) {
-            self.status_changes.push(state);
-        }
+        self.status_changes.insert(&state);
         if self.get_trigger_value() {
             for w in self.registered_notifications.drain(..) {
                 // Do not care if there is no channel waiting for response
@@ -72,7 +70,7 @@ impl DcpsStatusCondition {
     }
 
     pub fn remove_communication_state(&mut self, state: StatusKind) {
-        self.status_changes.retain(|x| x != &state);
+        self.status_changes.remove(&state);
     }
 
     pub fn get_enabled_statuses(&self) -> StatusMask {
@@ -84,12 +82,7 @@ impl DcpsStatusCondition {
     }
 
     pub fn get_trigger_value(&self) -> bool {
-        for status in &self.status_changes {
-            if self.enabled_statuses.is_enabled(status) {
-                return true;
-            }
-        }
-        false
+        self.enabled_statuses.intersects(&self.status_changes)
     }
 
     pub fn register_notification(&mut self, notification_sender: NotificationSender) {
@@ -111,7 +104,7 @@ mod tests {
         for _ in 0..1_000_000 {
             condition.add_communication_state(StatusKind::DataOnReaders);
         }
-        assert_eq!(condition.status_changes.len(), 1);
+        assert_eq!(condition.status_changes.into_iter().count(), 1);
         assert!(condition.get_trigger_value());
         condition.remove_communication_state(StatusKind::DataOnReaders);
         assert!(!condition.get_trigger_value());
@@ -124,5 +117,20 @@ mod tests {
         assert!(condition.get_trigger_value());
         condition.remove_communication_state(StatusKind::DataAvailable);
         assert!(!condition.get_trigger_value());
+    }
+
+    #[test]
+    fn repeated_active_status_still_notifies_after_being_enabled() {
+        let mut condition = DcpsStatusCondition::default();
+        condition.set_enabled_statuses(StatusMask::default());
+        condition.add_communication_state(StatusKind::DataOnReaders);
+        assert!(!condition.get_trigger_value());
+
+        let (sender, receiver) = crate::dcps::channels::notification::notification();
+        condition.register_notification(sender);
+        condition.set_enabled_statuses([StatusKind::DataOnReaders].iter().collect());
+        condition.add_communication_state(StatusKind::DataOnReaders);
+        futures::executor::block_on(receiver).unwrap();
+        assert!(condition.get_trigger_value());
     }
 }
