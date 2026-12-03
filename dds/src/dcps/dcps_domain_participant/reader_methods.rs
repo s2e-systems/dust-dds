@@ -2,16 +2,18 @@ use alloc::vec::Vec;
 
 use crate::{
     builtin_topics::{
-        DCPS_PARTICIPANT, DCPS_PUBLICATION, DCPS_SUBSCRIPTION, DCPS_TOPIC,
-        PublicationBuiltinTopicData,
+        DCPS_PARTICIPANT, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_PUBLICATIONS_SECURE,
+        DCPS_SUBSCRIPTION, DCPS_SUBSCRIPTIONS_SECURE, DCPS_TOPIC, PublicationBuiltinTopicData,
     },
     dcps::{
         channels::oneshot::OneshotSender,
         data_representation_builtin_endpoints::{
-            discovered_reader_data::DiscoveredReaderData,
+            discovered_reader_data::{DiscoveredReaderData, DiscoveredReaderDataSecure},
             discovered_topic_data::DiscoveredTopicData,
-            discovered_writer_data::DiscoveredWriterData,
-            spdp_discovered_participant_data::SpdpDiscoveredParticipantData,
+            discovered_writer_data::{DiscoveredWriterData, DiscoveredWriterDataSecure},
+            spdp_discovered_participant_data::{
+                SpdpDiscoveredParticipantData, SpdpDiscoveredParticipantDataSecure,
+            },
         },
         dcps_domain_participant::{
             data_reader_entity::SampleList, participant_entity::DcpsDomainParticipant,
@@ -46,10 +48,19 @@ pub fn deserialize_topic_type(
         DCPS_PARTICIPANT => SpdpDiscoveredParticipantData::from_bytes(data)
             .map(|x| x.dds_participant_data.create_dynamic_sample())
             .ok(),
+        DCPS_PARTICIPANTS_SECURE => SpdpDiscoveredParticipantDataSecure::from_bytes(data)
+            .map(|x| x.dds_participant_data.create_dynamic_sample())
+            .ok(),
         DCPS_PUBLICATION => DiscoveredWriterData::from_bytes(data)
             .map(|x| x.dds_publication_data.create_dynamic_sample())
             .ok(),
+        DCPS_PUBLICATIONS_SECURE => DiscoveredWriterDataSecure::from_bytes(data)
+            .map(|x| x.dds_publication_data.create_dynamic_sample())
+            .ok(),
         DCPS_SUBSCRIPTION => DiscoveredReaderData::from_bytes(data)
+            .map(|x| x.dds_subscription_data.create_dynamic_sample())
+            .ok(),
+        DCPS_SUBSCRIPTIONS_SECURE => DiscoveredReaderDataSecure::from_bytes(data)
             .map(|x| x.dds_subscription_data.create_dynamic_sample())
             .ok(),
         DCPS_TOPIC => DiscoveredTopicData::from_bytes(data)
