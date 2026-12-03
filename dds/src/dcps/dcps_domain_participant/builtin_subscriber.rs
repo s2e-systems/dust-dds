@@ -7,8 +7,7 @@ use crate::{
     },
     dcps::dcps_domain_participant::{
         builtin_constants::{
-            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER,
-            ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER, PARTICIPANT_STATELESS_READER_QOS,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER, PARTICIPANT_STATELESS_READER_QOS,
             PARTICIPANT_VOLATILE_SECURE_READER_QOS,
         },
         builtin_data_reader::BuiltinDataReader,
@@ -28,7 +27,6 @@ use crate::{
     security::builtin_constants::{
         ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
         ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER,
-        ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER,
         ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER,
         ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER,
         ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER,
@@ -107,8 +105,7 @@ impl BuiltinSubscriber {
         let rtps_stateless_reader = RtpsStatelessReader::new(Guid::new(
             guid_prefix,
             ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,
-        ))
-        .with_expected_writer_entity_id(ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER);
+        ));
         let dcps_participant_reader = BuiltinDataReader::new(
             InstanceHandle::new(rtps_stateless_reader.guid().into()),
             SPDP_READER_QOS,
@@ -184,8 +181,7 @@ impl BuiltinSubscriber {
             let transport_reader = RtpsStatelessReader::new(Guid::new(
                 guid_prefix,
                 ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER,
-            ))
-            .with_expected_writer_entity_id(ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER);
+            ));
             BuiltinDataReader::new(
                 InstanceHandle::new(transport_reader.guid().into()),
                 PARTICIPANT_STATELESS_READER_QOS,

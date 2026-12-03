@@ -16,8 +16,13 @@ use crate::{
             type_lookup::{TypeLookupReply, TypeLookupRequest},
         },
         dcps_domain_participant::{
-            data_reader_entity::AddChangeResult, participant_entity::DcpsDomainParticipant,
-            reader_methods::deserialize_topic_type, topic_entity::get_topic_type_support,
+            builtin_constants::{
+                ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER, ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
+            },
+            data_reader_entity::AddChangeResult,
+            participant_entity::DcpsDomainParticipant,
+            reader_methods::deserialize_topic_type,
+            topic_entity::get_topic_type_support,
         },
         listeners::domain_participant_listener::ListenerMail,
         xtypes_glue::key_and_instance_handle::{
@@ -49,7 +54,11 @@ use crate::{
             heartbeat::HeartbeatSubmessage,
         },
     },
-    transport::types::Guid,
+    security::builtin_constants::{
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER,
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER,
+    },
+    transport::types::{ENTITYID_UNKNOWN, Guid},
     xtypes::{
         deserializer::deserialize_top_level_type,
         type_support::{Type, TypeSupport},
@@ -1675,16 +1684,36 @@ impl DcpsDomainParticipant {
         message_receiver: &MessageReceiver<'_>,
         data_submessage: &DataSubmessage<'_>,
     ) {
-        for dr in self
+        if data_submessage.reader_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER
+            || (data_submessage.reader_id() == ENTITYID_UNKNOWN
+                && data_submessage.writer_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER)
+        {
+            self.domain_participant
+                .builtin_subscriber
+                .dcps_participant_reader
+                .transport_reader
+                .on_data_submessage(
+                    data_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
+        }
+        if let Some(stateless_reader) = &mut self
             .domain_participant
             .builtin_subscriber
-            .stateless_data_reader_list_mut()
+            .participant_stateless_message_reader
         {
-            dr.transport_reader.on_data_submessage(
-                data_submessage,
-                message_receiver.source_guid_prefix(),
-                message_receiver.source_timestamp(),
-            );
+            if data_submessage.reader_id() == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER
+                || (data_submessage.reader_id() == ENTITYID_UNKNOWN
+                    && data_submessage.writer_id()
+                        == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER)
+            {
+                stateless_reader.transport_reader.on_data_submessage(
+                    data_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
+            }
         }
         for dr in self
             .domain_participant
