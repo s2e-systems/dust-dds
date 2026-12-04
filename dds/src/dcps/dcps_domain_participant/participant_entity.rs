@@ -9,8 +9,11 @@ use super::{
 };
 use crate::{
     builtin_topics::{
-        BuiltInTopicKey, DCPS_PARTICIPANT, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION,
-        DCPS_SUBSCRIPTION, DCPS_TOPIC, ParticipantBuiltinTopicData, TopicBuiltinTopicData,
+        BuiltInTopicKey, DCPS_PARTICIPANT, DCPS_PARTICIPANT_MESSAGE,
+        DCPS_PARTICIPANT_MESSAGE_SECURE, DCPS_PARTICIPANT_STATELESS_MESSAGE,
+        DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION,
+        DCPS_PUBLICATIONS_SECURE, DCPS_SUBSCRIPTION, DCPS_SUBSCRIPTIONS_SECURE, DCPS_TOPIC,
+        ParticipantBuiltinTopicData, TopicBuiltinTopicData,
     },
     dcps::{
         channels::{mpsc::MpscSender, oneshot::OneshotSender},
@@ -32,7 +35,7 @@ use crate::{
         time::{Duration, DurationKind, TIME_INVALID_NSEC, TIME_INVALID_SEC, Time},
     },
     security::types::{
-        IdentityStatusToken, IdentityToken,
+        BuiltinEndpointSetExt, IdentityStatusToken, IdentityToken,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_PROTECTED,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_KEY_REVISION_ENABLED,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_PROTECTED,
@@ -225,6 +228,14 @@ impl DcpsDomainParticipant {
             ),
             None => (None, None, None, None, None, None),
         };
+        let available_builtin_endpoints_ext = self.security_info.as_ref().map(|_| {
+            BuiltinEndpointSetExt::new(
+                BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER
+                    | BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER
+                    | BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER
+                    | BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER,
+            )
+        });
         ParticipantBuiltinTopicData {
             key: BuiltInTopicKey {
                 value: builtin_topic_key,
@@ -233,7 +244,7 @@ impl DcpsDomainParticipant {
             identity_token,
             permissions_token,
             protection_info,
-            available_builtin_endpoints_ext: None,
+            available_builtin_endpoints_ext,
             digital_signature,
             key_establishment,
             symmetric_cipher,
@@ -601,12 +612,18 @@ impl DcpsDomainParticipant {
     }
 }
 
-pub const BUILT_IN_TOPIC_NAME_LIST: [&str; 7] = [
+pub const BUILT_IN_TOPIC_NAME_LIST: [&str; 13] = [
     DCPS_PARTICIPANT,
     DCPS_TOPIC,
     DCPS_PUBLICATION,
     DCPS_SUBSCRIPTION,
+    DCPS_PARTICIPANT_MESSAGE,
     DCPS_PARTICIPANTS_SECURE,
+    DCPS_PUBLICATIONS_SECURE,
+    DCPS_SUBSCRIPTIONS_SECURE,
+    DCPS_PARTICIPANT_MESSAGE_SECURE,
+    DCPS_PARTICIPANT_STATELESS_MESSAGE,
+    DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE,
     TYPE_LOOKUP_REQUEST_TOPIC_NAME,
     TYPE_LOOKUP_REPLY_TOPIC_NAME,
 ];

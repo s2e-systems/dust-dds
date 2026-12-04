@@ -78,6 +78,7 @@ pub const _PID_DISCOVERED_PARTICIPANT: ParameterId = 0x8020;
 // Table 10 – Additional parameter IDs in ParticipantBuiltinTopicData
 pub const PID_IDENTITY_TOKEN: ParameterId = 0x1001;
 pub const PID_PERMISSIONS_TOKEN: ParameterId = 0x1002;
+pub const PID_DATA_TAGS: ParameterId = 0x1003;
 pub const PID_ENDPOINT_SECURITY_PROTECTION_INFO: ParameterId = 0x1004;
 pub const PID_PARTICIPANT_SECURITY_PROTECTION_INFO: ParameterId = 0x1005;
 pub const PID_IDENTITY_STATUS_TOKEN: ParameterId = 0x1006;

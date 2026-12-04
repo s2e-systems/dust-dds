@@ -1,5 +1,5 @@
 use super::parameter_id_values::{
-    PID_DATA_REPRESENTATION, PID_DEADLINE, PID_DESTINATION_ORDER, PID_DURABILITY,
+    PID_DATA_REPRESENTATION, PID_DATA_TAGS, PID_DEADLINE, PID_DESTINATION_ORDER, PID_DURABILITY,
     PID_ENDPOINT_GUID, PID_ENDPOINT_SECURITY_PROTECTION_INFO,
     PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO, PID_GROUP_DATA, PID_GROUP_ENTITYID,
     PID_LATENCY_BUDGET, PID_LIFESPAN, PID_LIVELINESS, PID_MULTICAST_LOCATOR, PID_OWNERSHIP,
@@ -7,17 +7,20 @@ use super::parameter_id_values::{
     PID_TOPIC_DATA, PID_TOPIC_NAME, PID_UNICAST_LOCATOR, PID_USER_DATA,
 };
 use crate::{
-    builtin_topics::PublicationBuiltinTopicData,
+    builtin_topics::{
+        BuiltInTopicKey, PublicationBuiltinTopicData, PublicationBuiltinTopicDataSecure,
+    },
     dcps::data_representation_builtin_endpoints::{
         parameter_id_values::{PID_TYPE_INFORMATION, PID_TYPE_NAME},
         rtps_data_representation::{CdrResult, ParameterList},
         rtps_data_representation_serialization::ParameterListSerializer,
     },
     infrastructure::qos_policy::{
-        DEFAULT_RELIABILITY_QOS_POLICY_DATA_WRITER, DataRepresentationQosPolicy, DeadlineQosPolicy,
-        DestinationOrderQosPolicy, DurabilityQosPolicy, GroupDataQosPolicy, LatencyBudgetQosPolicy,
-        LifespanQosPolicy, LivelinessQosPolicy, OwnershipQosPolicy, OwnershipStrengthQosPolicy,
-        PartitionQosPolicy, PresentationQosPolicy, TopicDataQosPolicy, UserDataQosPolicy,
+        DEFAULT_RELIABILITY_QOS_POLICY_DATA_WRITER, DataRepresentationQosPolicy, DataTags,
+        DeadlineQosPolicy, DestinationOrderQosPolicy, DurabilityQosPolicy, GroupDataQosPolicy,
+        LatencyBudgetQosPolicy, LifespanQosPolicy, LivelinessQosPolicy, OwnershipQosPolicy,
+        OwnershipStrengthQosPolicy, PartitionQosPolicy, PresentationQosPolicy, TopicDataQosPolicy,
+        UserDataQosPolicy,
     },
     transport::types::{ENTITYID_UNKNOWN, EntityId, Guid, Locator},
 };
@@ -37,105 +40,79 @@ pub struct DiscoveredWriterData {
     pub(crate) writer_proxy: WriterProxy,
 }
 
-impl DiscoveredWriterData {
-    pub fn into_bytes(self) -> Vec<u8> {
-        let mut buffer = Vec::new();
-        let mut pl = ParameterListSerializer::new(&mut buffer);
-        pl.write_header();
-        pl.write_xcdr1_parameter(PID_ENDPOINT_GUID, self.dds_publication_data.key);
-        pl.write_xcdr1_parameter(
-            PID_PARTICIPANT_GUID,
-            self.dds_publication_data.participant_key,
-        );
-        pl.write_xcdr1_parameter(PID_TOPIC_NAME, self.dds_publication_data.topic_name);
-        pl.write_xcdr1_parameter(PID_TYPE_NAME, self.dds_publication_data.type_name);
-        if let Some(type_information) = self.dds_publication_data.type_information {
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct DiscoveredWriterDataSecure {
+    pub(crate) dds_publication_data: PublicationBuiltinTopicDataSecure,
+    pub(crate) writer_proxy: WriterProxy,
+}
+
+impl PublicationBuiltinTopicData {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        pl.write_xcdr1_parameter(PID_ENDPOINT_GUID, self.key);
+        pl.write_xcdr1_parameter(PID_PARTICIPANT_GUID, self.participant_key);
+        pl.write_xcdr1_parameter(PID_TOPIC_NAME, self.topic_name);
+        pl.write_xcdr1_parameter(PID_TYPE_NAME, self.type_name);
+        if let Some(type_information) = self.type_information {
             pl.write_xcdr2_parameter(PID_TYPE_INFORMATION, type_information);
         }
-        if self.dds_publication_data.durability != DurabilityQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_DURABILITY, self.dds_publication_data.durability);
+        if self.durability != DurabilityQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DURABILITY, self.durability);
         }
-        if self.dds_publication_data.deadline != DeadlineQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_DEADLINE, self.dds_publication_data.deadline);
+        if self.deadline != DeadlineQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DEADLINE, self.deadline);
         }
-        if self.dds_publication_data.latency_budget != LatencyBudgetQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_LATENCY_BUDGET, self.dds_publication_data.latency_budget);
+        if self.latency_budget != LatencyBudgetQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_LATENCY_BUDGET, self.latency_budget);
         }
-        if self.dds_publication_data.liveliness != LivelinessQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_LIVELINESS, self.dds_publication_data.liveliness);
+        if self.liveliness != LivelinessQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_LIVELINESS, self.liveliness);
         }
-        if self.dds_publication_data.reliability != DEFAULT_RELIABILITY_QOS_POLICY_DATA_WRITER {
-            pl.write_xcdr1_parameter(PID_RELIABILITY, self.dds_publication_data.reliability);
+        if self.reliability != DEFAULT_RELIABILITY_QOS_POLICY_DATA_WRITER {
+            pl.write_xcdr1_parameter(PID_RELIABILITY, self.reliability);
         }
-        if self.dds_publication_data.lifespan != LifespanQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_LIFESPAN, self.dds_publication_data.lifespan);
+        if self.lifespan != LifespanQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_LIFESPAN, self.lifespan);
         }
-        if self.dds_publication_data.user_data != UserDataQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_USER_DATA, self.dds_publication_data.user_data);
+        if self.user_data != UserDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_USER_DATA, self.user_data);
         }
-        if self.dds_publication_data.ownership != OwnershipQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_OWNERSHIP, self.dds_publication_data.ownership);
+        if self.ownership != OwnershipQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_OWNERSHIP, self.ownership);
         }
-        if self.dds_publication_data.ownership_strength != OwnershipStrengthQosPolicy::default() {
-            pl.write_xcdr1_parameter(
-                PID_OWNERSHIP_STRENGTH,
-                self.dds_publication_data.ownership_strength,
-            );
+        if self.ownership_strength != OwnershipStrengthQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_OWNERSHIP_STRENGTH, self.ownership_strength);
         }
-        if self.dds_publication_data.destination_order != DestinationOrderQosPolicy::default() {
-            pl.write_xcdr1_parameter(
-                PID_DESTINATION_ORDER,
-                self.dds_publication_data.destination_order,
-            );
+        if self.destination_order != DestinationOrderQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DESTINATION_ORDER, self.destination_order);
         }
-        if self.dds_publication_data.presentation != PresentationQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_PRESENTATION, self.dds_publication_data.presentation);
+        if self.presentation != PresentationQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_PRESENTATION, self.presentation);
         }
-        if self.dds_publication_data.partition != PartitionQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_PARTITION, self.dds_publication_data.partition);
+        if self.partition != PartitionQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_PARTITION, self.partition);
         }
-        if self.dds_publication_data.topic_data != TopicDataQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_TOPIC_DATA, self.dds_publication_data.topic_data);
+        if self.topic_data != TopicDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_TOPIC_DATA, self.topic_data);
         }
-        if self.dds_publication_data.group_data != GroupDataQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_GROUP_DATA, self.dds_publication_data.group_data);
+        if self.group_data != GroupDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_GROUP_DATA, self.group_data);
         }
-        if self.dds_publication_data.representation != DataRepresentationQosPolicy::default() {
-            pl.write_xcdr1_parameter(
-                PID_DATA_REPRESENTATION,
-                self.dds_publication_data.representation,
-            );
+        if self.representation != DataRepresentationQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DATA_REPRESENTATION, self.representation);
         }
-        if self.dds_publication_data.protection_info != Default::default() {
-            pl.write_xcdr1_parameter(
-                PID_ENDPOINT_SECURITY_PROTECTION_INFO,
-                self.dds_publication_data.protection_info,
-            );
+        if self.protection_info != Default::default() {
+            pl.write_xcdr1_parameter(PID_ENDPOINT_SECURITY_PROTECTION_INFO, self.protection_info);
         }
-        if self.dds_publication_data.symmetric_cipher != Default::default() {
+        if self.symmetric_cipher != Default::default() {
             pl.write_xcdr1_parameter(
                 PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
-                self.dds_publication_data.symmetric_cipher,
+                self.symmetric_cipher,
             );
         }
-        if self.writer_proxy.remote_group_entity_id != ENTITYID_UNKNOWN {
-            pl.write_cdr_parameter(PID_GROUP_ENTITYID, self.writer_proxy.remote_group_entity_id);
-        }
-        for l in self.writer_proxy.unicast_locator_list {
-            pl.write_cdr_parameter(PID_UNICAST_LOCATOR, l);
-        }
-        for l in self.writer_proxy.multicast_locator_list {
-            pl.write_cdr_parameter(PID_MULTICAST_LOCATOR, l);
-        }
-
-        pl.write_sentinel();
-        buffer
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
-        let pl = ParameterList::new(bytes)?;
-
-        let dds_publication_data = PublicationBuiltinTopicData {
+    fn read_parameters(pl: &ParameterList<'_>) -> CdrResult<Self> {
+        Ok(Self {
             key: pl.get_optional_parameter_xdcr(PID_ENDPOINT_GUID, Default::default())?,
             participant_key: pl
                 .get_optional_parameter_xdcr(PID_PARTICIPANT_GUID, Default::default())?,
@@ -174,17 +151,83 @@ impl DiscoveredWriterData {
                 PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
                 Default::default(),
             )?,
-        };
+        })
+    }
+}
 
-        let writer_proxy = WriterProxy {
-            remote_writer_guid: Guid::from(dds_publication_data.key.value),
+impl WriterProxy {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        if self.remote_group_entity_id != ENTITYID_UNKNOWN {
+            pl.write_cdr_parameter(PID_GROUP_ENTITYID, self.remote_group_entity_id);
+        }
+        for l in self.unicast_locator_list {
+            pl.write_cdr_parameter(PID_UNICAST_LOCATOR, l);
+        }
+        for l in self.multicast_locator_list {
+            pl.write_cdr_parameter(PID_MULTICAST_LOCATOR, l);
+        }
+    }
+
+    fn read_parameters(pl: &ParameterList<'_>) -> CdrResult<Self> {
+        Ok(Self {
+            remote_writer_guid: Guid::from(
+                pl.get_optional_parameter_xdcr::<BuiltInTopicKey>(
+                    PID_ENDPOINT_GUID,
+                    Default::default(),
+                )?
+                .value,
+            ),
             remote_group_entity_id: pl
                 .get_optional_parameter(PID_GROUP_ENTITYID, ENTITYID_UNKNOWN)?,
             unicast_locator_list: pl.get_locator_list(PID_UNICAST_LOCATOR)?,
             multicast_locator_list: pl.get_locator_list(PID_MULTICAST_LOCATOR)?,
-        };
+        })
+    }
+}
+
+impl DiscoveredWriterData {
+    pub fn into_bytes(self) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        let mut pl = ParameterListSerializer::new(&mut buffer);
+        pl.write_header();
+        self.dds_publication_data.write_parameters(&mut pl);
+        self.writer_proxy.write_parameters(&mut pl);
+        pl.write_sentinel();
+        buffer
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
+        let pl = ParameterList::new(bytes)?;
+        let dds_publication_data = PublicationBuiltinTopicData::read_parameters(&pl)?;
+        let writer_proxy = WriterProxy::read_parameters(&pl)?;
         Ok(DiscoveredWriterData {
             dds_publication_data,
+            writer_proxy,
+        })
+    }
+}
+
+impl DiscoveredWriterDataSecure {
+    pub fn into_bytes(self) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        let mut pl = ParameterListSerializer::new(&mut buffer);
+        pl.write_header();
+        self.dds_publication_data.parent.write_parameters(&mut pl);
+        if self.dds_publication_data.data_tags != DataTags::default() {
+            pl.write_xcdr1_parameter(PID_DATA_TAGS, self.dds_publication_data.data_tags);
+        }
+        self.writer_proxy.write_parameters(&mut pl);
+        pl.write_sentinel();
+        buffer
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
+        let pl = ParameterList::new(bytes)?;
+        let parent = PublicationBuiltinTopicData::read_parameters(&pl)?;
+        let writer_proxy = WriterProxy::read_parameters(&pl)?;
+        let data_tags = pl.get_optional_parameter_xdcr(PID_DATA_TAGS, Default::default())?;
+        Ok(DiscoveredWriterDataSecure {
+            dds_publication_data: PublicationBuiltinTopicDataSecure { parent, data_tags },
             writer_proxy,
         })
     }

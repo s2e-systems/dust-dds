@@ -2,7 +2,10 @@ use alloc::{string::String, sync::Arc};
 
 use crate::{
     builtin_topics::{
-        DCPS_PARTICIPANT, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_SUBSCRIPTION, DCPS_TOPIC,
+        DCPS_PARTICIPANT, DCPS_PARTICIPANT_MESSAGE, DCPS_PARTICIPANT_MESSAGE_SECURE,
+        DCPS_PARTICIPANT_STATELESS_MESSAGE, DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE,
+        DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_PUBLICATIONS_SECURE, DCPS_SUBSCRIPTION,
+        DCPS_SUBSCRIPTIONS_SECURE, DCPS_TOPIC,
     },
     dcps::{
         dcps_domain_participant::{
@@ -249,11 +252,67 @@ impl DcpsDomainParticipant {
                         .dcps_publication_reader
                         .instance_handle
                 }
+                DCPS_PUBLICATIONS_SECURE => {
+                    match &self
+                        .domain_participant
+                        .builtin_subscriber
+                        .dcps_publications_secure_reader
+                    {
+                        Some(r) => r.instance_handle,
+                        None => return Ok(None),
+                    }
+                }
                 DCPS_SUBSCRIPTION => {
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_subscription_reader
                         .instance_handle
+                }
+                DCPS_SUBSCRIPTIONS_SECURE => {
+                    match &self
+                        .domain_participant
+                        .builtin_subscriber
+                        .dcps_subscriptions_secure_reader
+                    {
+                        Some(r) => r.instance_handle,
+                        None => return Ok(None),
+                    }
+                }
+                DCPS_PARTICIPANT_MESSAGE => {
+                    self.domain_participant
+                        .builtin_subscriber
+                        .participant_message_reader
+                        .instance_handle
+                }
+                DCPS_PARTICIPANT_MESSAGE_SECURE => {
+                    match &self
+                        .domain_participant
+                        .builtin_subscriber
+                        .participant_message_secure_reader
+                    {
+                        Some(r) => r.instance_handle,
+                        None => return Ok(None),
+                    }
+                }
+                DCPS_PARTICIPANT_STATELESS_MESSAGE => {
+                    match &self
+                        .domain_participant
+                        .builtin_subscriber
+                        .participant_stateless_message_reader
+                    {
+                        Some(r) => r.instance_handle,
+                        None => return Ok(None),
+                    }
+                }
+                DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE => {
+                    match &self
+                        .domain_participant
+                        .builtin_subscriber
+                        .participant_volatile_message_secure_reader
+                    {
+                        Some(r) => r.instance_handle,
+                        None => return Ok(None),
+                    }
                 }
                 TYPE_LOOKUP_REQUEST_TOPIC_NAME => {
                     self.domain_participant
