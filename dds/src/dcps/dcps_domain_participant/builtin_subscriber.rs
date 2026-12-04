@@ -273,17 +273,6 @@ impl BuiltinSubscriber {
         .flatten()
     }
 
-    pub fn stateless_data_reader_list_mut(
-        &mut self,
-    ) -> impl Iterator<Item = &mut DataReaderEntity<RtpsStatelessReader>> {
-        [
-            Some(&mut self.dcps_participant_reader),
-            self.participant_stateless_message_reader.as_mut(),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
     pub fn stateful_data_reader_list(
         &self,
     ) -> impl Iterator<Item = &DataReaderEntity<RtpsStatefulReader>> {
@@ -359,10 +348,13 @@ impl BuiltinSubscriber {
         instance_state_mask: InstanceStateMask,
         specific_instance_handle: &Option<InstanceHandle>,
     ) -> DdsResult<(SampleList, Arc<str>)> {
-        let presentation = self.subscriber_entity.qos.presentation.clone();
-        if let Some(dr) = self
-            .stateless_data_reader_list_mut()
-            .find(|dr| &dr.instance_handle == data_reader_handle)
+        if let Some(dr) = [
+            Some(&mut self.dcps_participant_reader),
+            self.participant_stateless_message_reader.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|dr| &dr.instance_handle == data_reader_handle)
         {
             let sample_list = dr.read(
                 max_samples,
@@ -370,12 +362,27 @@ impl BuiltinSubscriber {
                 view_state_mask,
                 instance_state_mask,
                 specific_instance_handle,
-                &presentation,
+                &self.subscriber_entity.qos.presentation,
             )?;
             Ok((sample_list, dr.topic_name.clone()))
-        } else if let Some(dr) = self
-            .stateful_data_reader_list_mut()
-            .find(|dr| &dr.instance_handle == data_reader_handle)
+        } else if let Some(dr) = [
+            Some(&mut self.dcps_topic_reader),
+            Some(&mut self.dcps_publication_reader),
+            Some(&mut self.dcps_subscription_reader),
+            Some(&mut self.participant_message_reader),
+            Some(&mut self.type_lookup_request_reader),
+            Some(&mut self.type_lookup_reply_reader),
+            self.dcps_participant_secure_reader.as_mut(),
+            self.dcps_publications_secure_reader.as_mut(),
+            self.dcps_subscriptions_secure_reader.as_mut(),
+            self.participant_message_secure_reader.as_mut(),
+            self.participant_volatile_message_secure_reader.as_mut(),
+            self.type_lookup_request_secure_reader.as_mut(),
+            self.type_lookup_reply_secure_reader.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|dr| &dr.instance_handle == data_reader_handle)
         {
             let sample_list = dr.read(
                 max_samples,
@@ -383,7 +390,7 @@ impl BuiltinSubscriber {
                 view_state_mask,
                 instance_state_mask,
                 specific_instance_handle,
-                &presentation,
+                &self.subscriber_entity.qos.presentation,
             )?;
             Ok((sample_list, dr.topic_name.clone()))
         } else {
@@ -401,10 +408,13 @@ impl BuiltinSubscriber {
         instance_state_mask: InstanceStateMask,
         specific_instance_handle: &Option<InstanceHandle>,
     ) -> DdsResult<(SampleList, Arc<str>)> {
-        let presentation = self.subscriber_entity.qos.presentation.clone();
-        if let Some(dr) = self
-            .stateless_data_reader_list_mut()
-            .find(|dr| &dr.instance_handle == data_reader_handle)
+        if let Some(dr) = [
+            Some(&mut self.dcps_participant_reader),
+            self.participant_stateless_message_reader.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|dr| &dr.instance_handle == data_reader_handle)
         {
             let sample_list = dr.take(
                 max_samples,
@@ -412,12 +422,27 @@ impl BuiltinSubscriber {
                 view_state_mask,
                 instance_state_mask,
                 specific_instance_handle,
-                &presentation,
+                &self.subscriber_entity.qos.presentation,
             )?;
             Ok((sample_list, dr.topic_name.clone()))
-        } else if let Some(dr) = self
-            .stateful_data_reader_list_mut()
-            .find(|dr| &dr.instance_handle == data_reader_handle)
+        } else if let Some(dr) = [
+            Some(&mut self.dcps_topic_reader),
+            Some(&mut self.dcps_publication_reader),
+            Some(&mut self.dcps_subscription_reader),
+            Some(&mut self.participant_message_reader),
+            Some(&mut self.type_lookup_request_reader),
+            Some(&mut self.type_lookup_reply_reader),
+            self.dcps_participant_secure_reader.as_mut(),
+            self.dcps_publications_secure_reader.as_mut(),
+            self.dcps_subscriptions_secure_reader.as_mut(),
+            self.participant_message_secure_reader.as_mut(),
+            self.participant_volatile_message_secure_reader.as_mut(),
+            self.type_lookup_request_secure_reader.as_mut(),
+            self.type_lookup_reply_secure_reader.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|dr| &dr.instance_handle == data_reader_handle)
         {
             let sample_list = dr.take(
                 max_samples,
@@ -425,7 +450,7 @@ impl BuiltinSubscriber {
                 view_state_mask,
                 instance_state_mask,
                 specific_instance_handle,
-                &presentation,
+                &self.subscriber_entity.qos.presentation,
             )?;
             Ok((sample_list, dr.topic_name.clone()))
         } else {
