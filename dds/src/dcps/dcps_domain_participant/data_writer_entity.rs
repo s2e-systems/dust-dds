@@ -305,15 +305,15 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
             return Err(DdsError::NotEnabled);
         }
 
-        let Some(instance_info) = self
+        let Some(instance_idx) = self
             .registered_instance_info
-            .iter_mut()
-            .find(|x| x.instance_handle == instance_handle)
+            .iter()
+            .position(|x| x.instance_handle == instance_handle)
         else {
             return Err(DdsError::BadParameter);
         };
 
-        instance_info.last_write_time = None;
+        self.registered_instance_info.remove(instance_idx);
 
         self.last_change_sequence_number += 1;
         let coherent_set = if self.is_in_coherent_set {
