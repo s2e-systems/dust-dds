@@ -134,8 +134,7 @@ pub struct DcpsParticipantSecurityInfo {
     pub identity_status_token: Option<IdentityStatusToken>,
     pub permissions_token: PermissionsToken,
     pub participant_security_config: ParticipantSecurityConfig,
-    pub participant_security_algorithm_info: ParticipantSecurityAlgorithmInfo,
-    pub adjusted_algorithm_info: ParticipantSecurityAlgorithmInfo,
+    pub algorithm_info: ParticipantSecurityAlgorithmInfo,
 }
 
 pub struct DcpsDomainParticipant {
@@ -207,24 +206,9 @@ impl DcpsDomainParticipant {
                 Some(security_data.identity_token.clone()),
                 Some(security_data.permissions_token.clone()),
                 Some((&security_data.participant_security_config).into()),
-                Some(
-                    security_data
-                        .participant_security_config
-                        .algorithm_info
-                        .digital_signature,
-                ),
-                Some(
-                    security_data
-                        .participant_security_config
-                        .algorithm_info
-                        .key_establishment,
-                ),
-                Some(
-                    security_data
-                        .participant_security_config
-                        .algorithm_info
-                        .symmetric_cipher,
-                ),
+                Some(security_data.algorithm_info.digital_signature),
+                Some(security_data.algorithm_info.key_establishment),
+                Some(security_data.algorithm_info.symmetric_cipher),
             ),
             None => (None, None, None, None, None, None),
         };

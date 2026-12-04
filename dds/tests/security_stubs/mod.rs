@@ -250,7 +250,7 @@ impl Authentication for StubAuthentication {
         if let Some(ref mut f) = self.set_participant_security_config_fn {
             f(handle, participant_security_config)
         } else {
-            Ok(ParticipantSecurityAlgorithmInfo::default())
+            Ok(participant_security_config.algorithm_info)
         }
     }
 

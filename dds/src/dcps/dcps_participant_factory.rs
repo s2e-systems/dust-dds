@@ -204,7 +204,7 @@ impl DcpsParticipantFactory {
                 .get_participant_security_config(&permissions_handle)
                 .map_err(|_| DdsError::NotAllowedBySecurity)?;
 
-            let participant_security_algorithm_info = security
+            let auth_algorithm_info = security
                 .authentication_plugin
                 .set_participant_security_config(
                     &local_identity_handle,
@@ -214,7 +214,7 @@ impl DcpsParticipantFactory {
 
             let RegisterLocalParticipantOut {
                 participant_crypto_handle: _,
-                adjusted_algorithm_info,
+                adjusted_algorithm_info: crypto_algorithm_info,
             } = security
                 .cryptographic_plugin
                 .register_local_participant(
@@ -227,6 +227,12 @@ impl DcpsParticipantFactory {
                 )
                 .map_err(|_| DdsError::NotAllowedBySecurity)?;
 
+            let algorithm_info = crate::security::types::ParticipantSecurityAlgorithmInfo {
+                digital_signature: auth_algorithm_info.digital_signature,
+                key_establishment: auth_algorithm_info.key_establishment,
+                symmetric_cipher: crypto_algorithm_info.symmetric_cipher,
+            };
+
             (
                 adjusted_participant_guid,
                 Some(DcpsParticipantSecurityInfo {
@@ -234,8 +240,7 @@ impl DcpsParticipantFactory {
                     identity_status_token,
                     permissions_token,
                     participant_security_config,
-                    participant_security_algorithm_info,
-                    adjusted_algorithm_info,
+                    algorithm_info,
                 }),
             )
         } else {

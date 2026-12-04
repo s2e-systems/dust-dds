@@ -796,3 +796,124 @@ fn when_security_disabled_dcps_participants_secure_reader_is_not_created() {
         .unwrap();
     assert!(secure_reader.is_none());
 }
+
+#[test]
+fn participant_combines_auth_and_crypto_algorithm_info_on_discovery() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let sec_config = ParticipantSecurityConfig {
+        algorithm_info: ParticipantSecurityAlgorithmInfo {
+            digital_signature: ParticipantSecurityDigitalSignatureAlgorithmInfo {
+                trust_chain: CryptoAlgorithmRequirements {
+                    supported_mask: 1,
+                    required_mask: 1,
+                },
+                message_auth: CryptoAlgorithmRequirements {
+                    supported_mask: 1,
+                    required_mask: 1,
+                },
+            },
+            key_establishment: ParticipantSecurityKeyEstablishmentAlgorithmInfo {
+                shared_secret: CryptoAlgorithmRequirements {
+                    supported_mask: 2,
+                    required_mask: 2,
+                },
+            },
+            symmetric_cipher: ParticipantSecuritySymmetricCipherAlgorithmInfo {
+                supported_mask: 8,
+                builtin_endpoints_required_mask: 8,
+                builtin_kx_endpoints_required_mask: 8,
+                user_endpoints_default_required_mask: 8,
+            },
+        },
+        ..Default::default()
+    };
+
+    let expected_digital_signature = ParticipantSecurityDigitalSignatureAlgorithmInfo {
+        trust_chain: CryptoAlgorithmRequirements {
+            supported_mask: 0x10,
+            required_mask: 0x10,
+        },
+        message_auth: CryptoAlgorithmRequirements {
+            supported_mask: 0x20,
+            required_mask: 0x20,
+        },
+    };
+    let expected_key_establishment = ParticipantSecurityKeyEstablishmentAlgorithmInfo {
+        shared_secret: CryptoAlgorithmRequirements {
+            supported_mask: 0x40,
+            required_mask: 0x40,
+        },
+    };
+    let expected_symmetric_cipher = sec_config.algorithm_info.symmetric_cipher;
+
+    let auth = StubAuthentication {
+        set_participant_security_config_fn: Some(Box::new(move |_, _| {
+            Ok(ParticipantSecurityAlgorithmInfo {
+                digital_signature: expected_digital_signature,
+                key_establishment: expected_key_establishment,
+                // Auth plugin does not set symmetric_cipher; Crypto plugin provides it.
+                symmetric_cipher: ParticipantSecuritySymmetricCipherAlgorithmInfo {
+                    supported_mask: 0,
+                    builtin_endpoints_required_mask: 0,
+                    builtin_kx_endpoints_required_mask: 0,
+                    user_endpoints_default_required_mask: 0,
+                },
+            })
+        })),
+        ..Default::default()
+    };
+
+    let access = StubAccessControl {
+        get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+        ..Default::default()
+    };
+
+    let factory = create_custom_factory(Some(DdsSecurityPlugins {
+        access_control_plugin: access,
+        authentication_plugin: auth,
+        cryptographic_plugin: (),
+    }));
+
+    let participant1 = factory
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let participant2 = factory
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if participant1.get_discovered_participants().unwrap().len() == 2
+            && participant2.get_discovered_participants().unwrap().len() == 2
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Participants not discovered within timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let discovered = participant2.get_discovered_participants().unwrap();
+    let remote_handle = discovered
+        .into_iter()
+        .find(|h| h.as_ref() == participant1.get_instance_handle().as_ref())
+        .expect("Participant 1 must be in discovered list of participant 2");
+    let participant_data = participant2
+        .get_discovered_participant_data(remote_handle)
+        .unwrap();
+
+    assert_eq!(
+        participant_data.digital_signature(),
+        &Some(expected_digital_signature)
+    );
+    assert_eq!(
+        participant_data.key_establishment(),
+        &Some(expected_key_establishment)
+    );
+    assert_eq!(
+        participant_data.symmetric_cipher(),
+        &Some(expected_symmetric_cipher)
+    );
+}

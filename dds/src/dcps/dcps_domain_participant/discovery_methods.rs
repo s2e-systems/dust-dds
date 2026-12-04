@@ -2920,7 +2920,7 @@ impl DcpsDomainParticipant {
 
         let remote_digital_signature = remote.digital_signature.unwrap_or_default();
         if !local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .digital_signature
             .is_compatible_with(&remote_digital_signature)
         {
@@ -2929,7 +2929,7 @@ impl DcpsDomainParticipant {
 
         let remote_key_establishment = remote.key_establishment.unwrap_or_default();
         if !local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .key_establishment
             .is_compatible_with(&remote_key_establishment)
         {
@@ -2938,7 +2938,7 @@ impl DcpsDomainParticipant {
 
         let remote_symmetric_cipher = remote.symmetric_cipher.unwrap_or_default();
         if !local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .symmetric_cipher
             .is_compatible_with(&remote_symmetric_cipher)
         {
