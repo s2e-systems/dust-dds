@@ -917,3 +917,248 @@ fn participant_combines_auth_and_crypto_algorithm_info_on_discovery() {
         &Some(expected_symmetric_cipher)
     );
 }
+
+#[test]
+fn when_allow_unauthenticated_false_incompatible_permissions_token_is_rejected() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let make_factory = |perm_class_id: &'static str, guid_suffix: u8| {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            get_permissions_token_fn: Some(Box::new(move |_| {
+                Ok(PermissionsToken(DataHolder {
+                    class_id: perm_class_id.to_string(),
+                    ..Default::default()
+                }))
+            })),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = guid_suffix;
+                Ok(
+                    dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
+                        local_identity_handle: guid_suffix as u32,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
+            })),
+            ..Default::default()
+        };
+        create_custom_factory(Some(DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: auth,
+            cryptographic_plugin: (),
+        }))
+    };
+
+    let factory1 = make_factory("DDS:Access:Permissions:1.0", 1);
+    let factory2 = make_factory("DDS:Access:Other:1.0", 2);
+
+    let participant1 = factory1
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let participant2 = factory2
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+    assert_eq!(participant2.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn when_allow_unauthenticated_false_incompatible_protection_info_is_rejected() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let make_factory = |is_discovery_protected: bool, guid_suffix: u8| {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            is_discovery_protected,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = guid_suffix;
+                Ok(
+                    dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
+                        local_identity_handle: guid_suffix as u32,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
+            })),
+            ..Default::default()
+        };
+        create_custom_factory(Some(DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: auth,
+            cryptographic_plugin: (),
+        }))
+    };
+
+    let factory1 = make_factory(true, 1);
+    let factory2 = make_factory(false, 2);
+
+    let participant1 = factory1
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let participant2 = factory2
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+    assert_eq!(participant2.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn when_allow_unauthenticated_false_incompatible_crypto_algorithms_is_rejected() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let make_factory = |ds_mask: u32, guid_suffix: u8| {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            algorithm_info: ParticipantSecurityAlgorithmInfo {
+                digital_signature: ParticipantSecurityDigitalSignatureAlgorithmInfo {
+                    trust_chain: CryptoAlgorithmRequirements {
+                        supported_mask: ds_mask,
+                        required_mask: ds_mask,
+                    },
+                    message_auth: CryptoAlgorithmRequirements {
+                        supported_mask: ds_mask,
+                        required_mask: ds_mask,
+                    },
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = guid_suffix;
+                Ok(
+                    dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
+                        local_identity_handle: guid_suffix as u32,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
+            })),
+            ..Default::default()
+        };
+        create_custom_factory(Some(DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: auth,
+            cryptographic_plugin: (),
+        }))
+    };
+
+    let factory1 = make_factory(1 << 0, 1);
+    let factory2 = make_factory(1 << 2, 2);
+
+    let participant1 = factory1
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let participant2 = factory2
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+    assert_eq!(participant2.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn when_allow_unauthenticated_false_minor_version_difference_is_compatible() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let make_factory = |id_class_id: &'static str, guid_suffix: u8| {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = guid_suffix;
+                Ok(
+                    dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
+                        local_identity_handle: guid_suffix as u32,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
+            })),
+            get_identity_token_fn: Some(Box::new(move |_| {
+                Ok(IdentityToken(DataHolder {
+                    class_id: id_class_id.to_string(),
+                    ..Default::default()
+                }))
+            })),
+            ..Default::default()
+        };
+        create_custom_factory(Some(DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: auth,
+            cryptographic_plugin: (),
+        }))
+    };
+
+    let factory1 = make_factory("DDS:Auth:PKI-DH:1.0", 1);
+    let factory2 = make_factory("DDS:Auth:PKI-DH:1.2", 2);
+
+    let participant1 = factory1
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let participant2 = factory2
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if participant1.get_discovered_participants().unwrap().len() == 2
+            && participant2.get_discovered_participants().unwrap().len() == 2
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Participants not discovered within timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 2);
+    assert_eq!(participant2.get_discovered_participants().unwrap().len(), 2);
+}
