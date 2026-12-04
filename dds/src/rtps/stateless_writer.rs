@@ -91,8 +91,10 @@ impl RtpsStatelessWriter {
     }
 
     pub fn reader_locator_add(&mut self, locator: Locator) {
-        self.reader_locators
-            .push(RtpsReaderLocator::new(locator, false));
+        if !self.reader_locators.iter().any(|x| x.locator() == locator) {
+            self.reader_locators
+                .push(RtpsReaderLocator::new(locator, false));
+        }
     }
 
     pub fn reader_locator_remove(&mut self, locator: Locator) {

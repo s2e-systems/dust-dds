@@ -173,3 +173,59 @@ pub const TYPE_LOOKUP_WRITER_QOS: DataWriterQos = DataWriterQos {
     property: PropertyQosPolicy::const_default(),
     data_tags: DataTagQosPolicy::const_default(),
 };
+
+pub const PARTICIPANT_STATELESS_READER_QOS: DataReaderQos = DataReaderQos {
+    durability: DurabilityQosPolicy {
+        kind: DurabilityQosPolicyKind::Volatile,
+    },
+    history: HistoryQosPolicy {
+        kind: HistoryQosPolicyKind::KeepAll,
+    },
+    reliability: ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::BestEffort,
+        max_blocking_time: DurationKind::Finite(Duration::new(0, 0)),
+    },
+    deadline: DeadlineQosPolicy::const_default(),
+    latency_budget: LatencyBudgetQosPolicy::const_default(),
+    liveliness: LivelinessQosPolicy::const_default(),
+    destination_order: DestinationOrderQosPolicy::const_default(),
+    resource_limits: ResourceLimitsQosPolicy::const_default(),
+    user_data: UserDataQosPolicy::const_default(),
+    ownership: OwnershipQosPolicy::const_default(),
+    time_based_filter: TimeBasedFilterQosPolicy::const_default(),
+    reader_data_lifecycle: ReaderDataLifecycleQosPolicy::const_default(),
+    representation: DataRepresentationQosPolicy::const_default(),
+    type_consistency: TypeConsistencyEnforcementQosPolicy::const_default(),
+    property: PropertyQosPolicy::const_default(),
+    data_tags: DataTagQosPolicy::const_default(),
+};
+
+pub const PARTICIPANT_STATELESS_WRITER_QOS: DataWriterQos = DataWriterQos {
+    durability: DurabilityQosPolicy {
+        kind: DurabilityQosPolicyKind::Volatile,
+    },
+    history: HistoryQosPolicy {
+        kind: HistoryQosPolicyKind::KeepAll,
+    },
+    reliability: ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::BestEffort,
+        max_blocking_time: DurationKind::Finite(Duration::new(0, 0)),
+    },
+    deadline: DeadlineQosPolicy::const_default(),
+    latency_budget: LatencyBudgetQosPolicy::const_default(),
+    liveliness: LivelinessQosPolicy::const_default(),
+    destination_order: DestinationOrderQosPolicy::const_default(),
+    resource_limits: ResourceLimitsQosPolicy::const_default(),
+    user_data: UserDataQosPolicy::const_default(),
+    ownership: OwnershipQosPolicy::const_default(),
+    ownership_strength: OwnershipStrengthQosPolicy::const_default(),
+    lifespan: LifespanQosPolicy::const_default(),
+    transport_priority: TransportPriorityQosPolicy::const_default(),
+    writer_data_lifecycle: WriterDataLifecycleQosPolicy::const_default(),
+    representation: DataRepresentationQosPolicy::const_default(),
+    property: PropertyQosPolicy::const_default(),
+    data_tags: DataTagQosPolicy::const_default(),
+};
+
+pub const PARTICIPANT_VOLATILE_SECURE_READER_QOS: DataReaderQos = TYPE_LOOKUP_READER_QOS;
+pub const PARTICIPANT_VOLATILE_SECURE_WRITER_QOS: DataWriterQos = TYPE_LOOKUP_WRITER_QOS;

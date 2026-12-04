@@ -289,6 +289,7 @@ impl DcpsDomainParticipant {
             data_writer
                 .transport_writer
                 .write_message(transport_participant, now);
+            data_writer.prune_obsolete_changes();
         }
         res
     }
@@ -453,6 +454,7 @@ impl DcpsDomainParticipant {
         data_writer
             .transport_writer
             .write_message(transport_participant, now);
+        data_writer.prune_obsolete_changes();
 
         Ok(None)
     }
@@ -532,6 +534,7 @@ impl DcpsDomainParticipant {
             data_writer
                 .transport_writer
                 .write_message(transport_participant, now);
+            data_writer.prune_obsolete_changes();
         }
         res
     }
@@ -810,6 +813,7 @@ impl DcpsDomainParticipant {
                             data_writer
                                 .transport_writer
                                 .write_message(transport_participant, now);
+                            data_writer.prune_obsolete_changes();
                         }
                     }
                 }

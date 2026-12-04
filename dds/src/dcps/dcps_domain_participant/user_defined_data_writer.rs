@@ -14,10 +14,11 @@ use crate::{
         error::DdsResult,
         instance::InstanceHandle,
         qos::DataWriterQos,
+        qos_policy::{DurabilityQosPolicyKind, HistoryQosPolicyKind},
         status::{OfferedDeadlineMissedStatus, PublicationMatchedStatus, StatusKind},
         time::Time,
     },
-    rtps::stateful_writer::RtpsStatefulWriter,
+    rtps::{stateful_writer::RtpsStatefulWriter, types::ChangeKind},
     xtypes::dynamic_type::DynamicData,
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -112,6 +113,7 @@ impl UserDefinedDataWriter {
             .add_communication_state(StatusKind::PublicationMatched);
 
         self.complete_satisfied_acknowledgment_waits();
+        self.prune_obsolete_changes();
     }
 
     pub fn remove_matched_subscriptions_by_prefix(&mut self, prefix: [u8; 12]) {
@@ -137,6 +139,93 @@ impl UserDefinedDataWriter {
             .add_communication_state(StatusKind::PublicationMatched);
 
         self.complete_satisfied_acknowledgment_waits();
+        self.prune_obsolete_changes();
+    }
+
+    /// Prune RTPS writer cache changes that are no longer needed by matched
+    /// readers or late-joining `TransientLocal` readers.
+    pub fn prune_obsolete_changes(&mut self) {
+        let is_volatile = self.writer.qos.durability.kind == DurabilityQosPolicyKind::Volatile;
+        let keep_last_depth = match self.writer.qos.history.kind {
+            HistoryQosPolicyKind::KeepLast(depth) => Some(depth as usize),
+            HistoryQosPolicyKind::KeepAll => None,
+        };
+        let is_in_coherent_set = self.writer.is_in_coherent_set;
+        let mut seen_instances: Vec<([u8; 16], usize)> = Vec::new();
+        let mut to_remove = Vec::new();
+
+        for change in self.writer.transport_writer.changes().iter().rev() {
+            let in_active_coherent_set = is_in_coherent_set
+                && (change.inline_qos.coherent_set.is_some()
+                    || change.inline_qos.group_coherent_set.is_some());
+
+            if in_active_coherent_set
+                || !self
+                    .writer
+                    .transport_writer
+                    .is_change_acknowledged(change.sequence_number)
+            {
+                if let Some(handle) = change.inline_qos.instance_handle {
+                    let is_alive = matches!(
+                        change.inline_qos.kind,
+                        ChangeKind::Alive | ChangeKind::AliveFiltered
+                    );
+                    if let Some((_, alive_count)) =
+                        seen_instances.iter_mut().find(|(h, _)| *h == handle)
+                    {
+                        if is_alive {
+                            *alive_count += 1;
+                        }
+                    } else {
+                        seen_instances.push((handle, usize::from(is_alive)));
+                    }
+                }
+                continue;
+            }
+
+            if is_volatile {
+                to_remove.push(change.sequence_number);
+                continue;
+            }
+
+            let Some(handle) = change.inline_qos.instance_handle else {
+                continue;
+            };
+
+            let entry = seen_instances.iter_mut().find(|(h, _)| *h == handle);
+            match change.inline_qos.kind {
+                ChangeKind::NotAliveUnregistered => {
+                    to_remove.push(change.sequence_number);
+                }
+                ChangeKind::NotAliveDisposed | ChangeKind::NotAliveDisposedUnregistered => {
+                    if entry.is_some() {
+                        to_remove.push(change.sequence_number);
+                    } else {
+                        seen_instances.push((handle, 0));
+                    }
+                }
+                ChangeKind::Alive | ChangeKind::AliveFiltered => {
+                    let exceed_depth = match (keep_last_depth, &entry) {
+                        (Some(depth), Some((_, alive_count))) => *alive_count >= depth,
+                        _ => false,
+                    };
+                    if exceed_depth {
+                        to_remove.push(change.sequence_number);
+                    } else if let Some((_, alive_count)) = entry {
+                        *alive_count += 1;
+                    } else {
+                        seen_instances.push((handle, 1));
+                    }
+                }
+            }
+        }
+
+        if !to_remove.is_empty() {
+            self.writer
+                .transport_writer
+                .changes_mut()
+                .retain(|c| !to_remove.contains(&c.sequence_number));
+        }
     }
 
     fn complete_satisfied_acknowledgment_waits(&mut self) {
