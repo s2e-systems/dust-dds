@@ -8,7 +8,9 @@ use super::parameter_id_values::{
     PID_UNICAST_LOCATOR, PID_USER_DATA,
 };
 use crate::{
-    builtin_topics::{SubscriptionBuiltinTopicData, SubscriptionBuiltinTopicDataSecure},
+    builtin_topics::{
+        BuiltInTopicKey, SubscriptionBuiltinTopicData, SubscriptionBuiltinTopicDataSecure,
+    },
     dcps::data_representation_builtin_endpoints::{
         parameter_id_values::{PID_TYPE_CONSISTENCY_ENFORCEMENT, PID_TYPE_INFORMATION},
         rtps_data_representation::{CdrResult, ParameterList},
@@ -46,167 +48,163 @@ pub struct DiscoveredReaderDataSecure {
     pub(crate) reader_proxy: ReaderProxy,
 }
 
-fn write_reader_common_parameters(
-    pl: &mut ParameterListSerializer<'_>,
-    dds_subscription_data: SubscriptionBuiltinTopicData,
-    reader_proxy: ReaderProxy,
-) {
-    pl.write_xcdr1_parameter(PID_ENDPOINT_GUID, dds_subscription_data.key);
-    pl.write_xcdr1_parameter(PID_PARTICIPANT_GUID, dds_subscription_data.participant_key);
-    pl.write_xcdr1_parameter(PID_TOPIC_NAME, dds_subscription_data.topic_name);
-    pl.write_xcdr1_parameter(PID_TYPE_NAME, dds_subscription_data.type_name);
+impl SubscriptionBuiltinTopicData {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        pl.write_xcdr1_parameter(PID_ENDPOINT_GUID, self.key);
+        pl.write_xcdr1_parameter(PID_PARTICIPANT_GUID, self.participant_key);
+        pl.write_xcdr1_parameter(PID_TOPIC_NAME, self.topic_name);
+        pl.write_xcdr1_parameter(PID_TYPE_NAME, self.type_name);
 
-    if let Some(type_information) = dds_subscription_data.type_information {
-        pl.write_xcdr2_parameter(PID_TYPE_INFORMATION, type_information);
-    }
-    if dds_subscription_data.durability != DurabilityQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_DURABILITY, dds_subscription_data.durability);
-    }
-    if dds_subscription_data.deadline != DeadlineQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_DEADLINE, dds_subscription_data.deadline);
-    }
-    if dds_subscription_data.latency_budget != LatencyBudgetQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_LATENCY_BUDGET, dds_subscription_data.latency_budget);
-    }
-    if dds_subscription_data.liveliness != LivelinessQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_LIVELINESS, dds_subscription_data.liveliness);
-    }
-    if dds_subscription_data.reliability != DEFAULT_RELIABILITY_QOS_POLICY_DATA_READER_AND_TOPICS {
-        pl.write_xcdr1_parameter(PID_RELIABILITY, dds_subscription_data.reliability);
-    }
-    if dds_subscription_data.ownership != OwnershipQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_OWNERSHIP, dds_subscription_data.ownership);
-    }
-    if dds_subscription_data.destination_order != DestinationOrderQosPolicy::default() {
-        pl.write_xcdr1_parameter(
-            PID_DESTINATION_ORDER,
-            dds_subscription_data.destination_order,
-        );
-    }
-    if dds_subscription_data.user_data != UserDataQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_USER_DATA, dds_subscription_data.user_data);
-    }
-    if dds_subscription_data.time_based_filter != TimeBasedFilterQosPolicy::default() {
-        pl.write_xcdr1_parameter(
-            PID_TIME_BASED_FILTER,
-            dds_subscription_data.time_based_filter,
-        );
-    }
-    if dds_subscription_data.presentation != PresentationQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_PRESENTATION, dds_subscription_data.presentation);
-    }
-    if dds_subscription_data.partition != PartitionQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_PARTITION, dds_subscription_data.partition);
-    }
-    if dds_subscription_data.topic_data != TopicDataQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_TOPIC_DATA, dds_subscription_data.topic_data);
-    }
-    if dds_subscription_data.group_data != GroupDataQosPolicy::default() {
-        pl.write_xcdr1_parameter(PID_GROUP_DATA, dds_subscription_data.group_data);
-    }
-    if dds_subscription_data.representation != DataRepresentationQosPolicy::default() {
-        pl.write_xcdr1_parameter(
-            PID_DATA_REPRESENTATION,
-            dds_subscription_data.representation,
-        );
-    } else {
-        pl.write_xcdr1_parameter(
-            PID_DATA_REPRESENTATION,
-            DataRepresentationQosPolicy {
-                value: vec![XCDR_DATA_REPRESENTATION, XCDR2_DATA_REPRESENTATION],
-            },
-        );
-    }
-    if dds_subscription_data.protection_info != Default::default() {
-        pl.write_xcdr1_parameter(
-            PID_ENDPOINT_SECURITY_PROTECTION_INFO,
-            dds_subscription_data.protection_info,
-        );
-    }
-    if dds_subscription_data.symmetric_cipher != Default::default() {
-        pl.write_xcdr1_parameter(
-            PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
-            dds_subscription_data.symmetric_cipher,
-        );
+        if let Some(type_information) = self.type_information {
+            pl.write_xcdr2_parameter(PID_TYPE_INFORMATION, type_information);
+        }
+        if self.durability != DurabilityQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DURABILITY, self.durability);
+        }
+        if self.deadline != DeadlineQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DEADLINE, self.deadline);
+        }
+        if self.latency_budget != LatencyBudgetQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_LATENCY_BUDGET, self.latency_budget);
+        }
+        if self.liveliness != LivelinessQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_LIVELINESS, self.liveliness);
+        }
+        if self.reliability != DEFAULT_RELIABILITY_QOS_POLICY_DATA_READER_AND_TOPICS {
+            pl.write_xcdr1_parameter(PID_RELIABILITY, self.reliability);
+        }
+        if self.ownership != OwnershipQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_OWNERSHIP, self.ownership);
+        }
+        if self.destination_order != DestinationOrderQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DESTINATION_ORDER, self.destination_order);
+        }
+        if self.user_data != UserDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_USER_DATA, self.user_data);
+        }
+        if self.time_based_filter != TimeBasedFilterQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_TIME_BASED_FILTER, self.time_based_filter);
+        }
+        if self.presentation != PresentationQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_PRESENTATION, self.presentation);
+        }
+        if self.partition != PartitionQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_PARTITION, self.partition);
+        }
+        if self.topic_data != TopicDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_TOPIC_DATA, self.topic_data);
+        }
+        if self.group_data != GroupDataQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_GROUP_DATA, self.group_data);
+        }
+        if self.representation != DataRepresentationQosPolicy::default() {
+            pl.write_xcdr1_parameter(PID_DATA_REPRESENTATION, self.representation);
+        } else {
+            pl.write_xcdr1_parameter(
+                PID_DATA_REPRESENTATION,
+                DataRepresentationQosPolicy {
+                    value: vec![XCDR_DATA_REPRESENTATION, XCDR2_DATA_REPRESENTATION],
+                },
+            );
+        }
+        if self.protection_info != Default::default() {
+            pl.write_xcdr1_parameter(PID_ENDPOINT_SECURITY_PROTECTION_INFO, self.protection_info);
+        }
+        if self.symmetric_cipher != Default::default() {
+            pl.write_xcdr1_parameter(
+                PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
+                self.symmetric_cipher,
+            );
+        }
+
+        // For interoperability reasons this is unconditionally sent and the if clause remains commented out
+        // if dds_subscription_data.type_consistency
+        //     != TypeConsistencyEnforcementQosPolicy::default()
+        // {
+        pl.write_xcdr1_parameter(PID_TYPE_CONSISTENCY_ENFORCEMENT, self.type_consistency);
+        // }
     }
 
-    // For interoperability reasons this is unconditionally sent and the if clause remains commented out
-    // if dds_subscription_data.type_consistency
-    //     != TypeConsistencyEnforcementQosPolicy::default()
-    // {
-    pl.write_xcdr1_parameter(
-        PID_TYPE_CONSISTENCY_ENFORCEMENT,
-        dds_subscription_data.type_consistency,
-    );
-    // }
-
-    if reader_proxy.remote_group_entity_id != ENTITYID_UNKNOWN {
-        pl.write_cdr_parameter(PID_GROUP_ENTITYID, reader_proxy.remote_group_entity_id);
-    }
-    for l in reader_proxy.unicast_locator_list {
-        pl.write_cdr_parameter(PID_UNICAST_LOCATOR, l);
-    }
-    for l in reader_proxy.multicast_locator_list {
-        pl.write_cdr_parameter(PID_MULTICAST_LOCATOR, l);
-    }
-    if reader_proxy.expects_inline_qos != DEFAULT_EXPECTS_INLINE_QOS {
-        pl.write_cdr_parameter(PID_EXPECTS_INLINE_QOS, reader_proxy.expects_inline_qos);
+    fn read_parameters(pl: &ParameterList<'_>) -> CdrResult<SubscriptionBuiltinTopicData> {
+        Ok(Self {
+            key: pl.get_optional_parameter_xdcr(PID_ENDPOINT_GUID, Default::default())?,
+            participant_key: pl
+                .get_optional_parameter_xdcr(PID_PARTICIPANT_GUID, Default::default())?,
+            topic_name: pl.get_optional_parameter_xdcr(PID_TOPIC_NAME, Default::default())?,
+            type_name: pl.get_optional_parameter_xdcr(PID_TYPE_NAME, Default::default())?,
+            type_information: pl
+                .get_optional_parameter_xdcr2(PID_TYPE_INFORMATION)
+                .unwrap_or_default(),
+            durability: pl.get_optional_parameter_xdcr(PID_DURABILITY, Default::default())?,
+            deadline: pl.get_optional_parameter_xdcr(PID_DEADLINE, Default::default())?,
+            latency_budget: pl
+                .get_optional_parameter_xdcr(PID_LATENCY_BUDGET, Default::default())?,
+            liveliness: pl.get_optional_parameter_xdcr(PID_LIVELINESS, Default::default())?,
+            reliability: pl.get_optional_parameter_xdcr(
+                PID_RELIABILITY,
+                DEFAULT_RELIABILITY_QOS_POLICY_DATA_READER_AND_TOPICS,
+            )?,
+            ownership: pl.get_optional_parameter_xdcr(PID_OWNERSHIP, Default::default())?,
+            destination_order: pl
+                .get_optional_parameter_xdcr(PID_DESTINATION_ORDER, Default::default())?,
+            user_data: pl.get_optional_parameter_xdcr(PID_USER_DATA, Default::default())?,
+            time_based_filter: pl
+                .get_optional_parameter_xdcr(PID_TIME_BASED_FILTER, Default::default())?,
+            presentation: pl.get_optional_parameter_xdcr(PID_PRESENTATION, Default::default())?,
+            partition: pl.get_optional_parameter_xdcr(PID_PARTITION, Default::default())?,
+            topic_data: pl.get_optional_parameter_xdcr(PID_TOPIC_DATA, Default::default())?,
+            group_data: pl.get_optional_parameter_xdcr(PID_GROUP_DATA, Default::default())?,
+            representation: pl
+                .get_optional_parameter_xdcr(PID_DATA_REPRESENTATION, Default::default())?,
+            type_consistency: pl.get_optional_parameter_xdcr(
+                PID_TYPE_CONSISTENCY_ENFORCEMENT,
+                Default::default(),
+            )?,
+            protection_info: pl.get_optional_parameter_xdcr(
+                PID_ENDPOINT_SECURITY_PROTECTION_INFO,
+                Default::default(),
+            )?,
+            symmetric_cipher: pl.get_optional_parameter_xdcr(
+                PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
+                Default::default(),
+            )?,
+        })
     }
 }
 
-fn read_reader_common_parameters(
-    pl: &ParameterList<'_>,
-) -> CdrResult<(SubscriptionBuiltinTopicData, ReaderProxy)> {
-    let dds_subscription_data = SubscriptionBuiltinTopicData {
-        key: pl.get_optional_parameter_xdcr(PID_ENDPOINT_GUID, Default::default())?,
-        participant_key: pl
-            .get_optional_parameter_xdcr(PID_PARTICIPANT_GUID, Default::default())?,
-        topic_name: pl.get_optional_parameter_xdcr(PID_TOPIC_NAME, Default::default())?,
-        type_name: pl.get_optional_parameter_xdcr(PID_TYPE_NAME, Default::default())?,
-        type_information: pl
-            .get_optional_parameter_xdcr2(PID_TYPE_INFORMATION)
-            .unwrap_or_default(),
-        durability: pl.get_optional_parameter_xdcr(PID_DURABILITY, Default::default())?,
-        deadline: pl.get_optional_parameter_xdcr(PID_DEADLINE, Default::default())?,
-        latency_budget: pl.get_optional_parameter_xdcr(PID_LATENCY_BUDGET, Default::default())?,
-        liveliness: pl.get_optional_parameter_xdcr(PID_LIVELINESS, Default::default())?,
-        reliability: pl.get_optional_parameter_xdcr(
-            PID_RELIABILITY,
-            DEFAULT_RELIABILITY_QOS_POLICY_DATA_READER_AND_TOPICS,
-        )?,
-        ownership: pl.get_optional_parameter_xdcr(PID_OWNERSHIP, Default::default())?,
-        destination_order: pl
-            .get_optional_parameter_xdcr(PID_DESTINATION_ORDER, Default::default())?,
-        user_data: pl.get_optional_parameter_xdcr(PID_USER_DATA, Default::default())?,
-        time_based_filter: pl
-            .get_optional_parameter_xdcr(PID_TIME_BASED_FILTER, Default::default())?,
-        presentation: pl.get_optional_parameter_xdcr(PID_PRESENTATION, Default::default())?,
-        partition: pl.get_optional_parameter_xdcr(PID_PARTITION, Default::default())?,
-        topic_data: pl.get_optional_parameter_xdcr(PID_TOPIC_DATA, Default::default())?,
-        group_data: pl.get_optional_parameter_xdcr(PID_GROUP_DATA, Default::default())?,
-        representation: pl
-            .get_optional_parameter_xdcr(PID_DATA_REPRESENTATION, Default::default())?,
-        type_consistency: pl
-            .get_optional_parameter_xdcr(PID_TYPE_CONSISTENCY_ENFORCEMENT, Default::default())?,
-        protection_info: pl.get_optional_parameter_xdcr(
-            PID_ENDPOINT_SECURITY_PROTECTION_INFO,
-            Default::default(),
-        )?,
-        symmetric_cipher: pl.get_optional_parameter_xdcr(
-            PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO,
-            Default::default(),
-        )?,
-    };
+impl ReaderProxy {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        if self.remote_group_entity_id != ENTITYID_UNKNOWN {
+            pl.write_cdr_parameter(PID_GROUP_ENTITYID, self.remote_group_entity_id);
+        }
+        for l in self.unicast_locator_list {
+            pl.write_cdr_parameter(PID_UNICAST_LOCATOR, l);
+        }
+        for l in self.multicast_locator_list {
+            pl.write_cdr_parameter(PID_MULTICAST_LOCATOR, l);
+        }
+        if self.expects_inline_qos != DEFAULT_EXPECTS_INLINE_QOS {
+            pl.write_cdr_parameter(PID_EXPECTS_INLINE_QOS, self.expects_inline_qos);
+        }
+    }
 
-    let reader_proxy = ReaderProxy {
-        remote_reader_guid: Guid::from(dds_subscription_data.key.value),
-        remote_group_entity_id: pl.get_optional_parameter(PID_GROUP_ENTITYID, ENTITYID_UNKNOWN)?,
-        unicast_locator_list: pl.get_locator_list(PID_UNICAST_LOCATOR)?,
-        multicast_locator_list: pl.get_locator_list(PID_MULTICAST_LOCATOR)?,
-        expects_inline_qos: pl
-            .get_optional_parameter(PID_EXPECTS_INLINE_QOS, DEFAULT_EXPECTS_INLINE_QOS)?,
-    };
-    Ok((dds_subscription_data, reader_proxy))
+    fn read_paramters(pl: &ParameterList<'_>) -> CdrResult<Self> {
+        Ok(Self {
+            remote_reader_guid: Guid::from(
+                pl.get_optional_parameter_xdcr::<BuiltInTopicKey>(
+                    PID_ENDPOINT_GUID,
+                    Default::default(),
+                )?
+                .value,
+            ),
+            remote_group_entity_id: pl
+                .get_optional_parameter(PID_GROUP_ENTITYID, ENTITYID_UNKNOWN)?,
+            unicast_locator_list: pl.get_locator_list(PID_UNICAST_LOCATOR)?,
+            multicast_locator_list: pl.get_locator_list(PID_MULTICAST_LOCATOR)?,
+            expects_inline_qos: pl
+                .get_optional_parameter(PID_EXPECTS_INLINE_QOS, DEFAULT_EXPECTS_INLINE_QOS)?,
+        })
+    }
 }
 
 impl DiscoveredReaderData {
@@ -214,14 +212,16 @@ impl DiscoveredReaderData {
         let mut buffer = Vec::new();
         let mut pl = ParameterListSerializer::new(&mut buffer);
         pl.write_header();
-        write_reader_common_parameters(&mut pl, self.dds_subscription_data, self.reader_proxy);
+        self.dds_subscription_data.write_parameters(&mut pl);
+        self.reader_proxy.write_parameters(&mut pl);
         pl.write_sentinel();
         buffer
     }
 
     pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
         let pl = ParameterList::new(bytes)?;
-        let (dds_subscription_data, reader_proxy) = read_reader_common_parameters(&pl)?;
+        let dds_subscription_data = SubscriptionBuiltinTopicData::read_parameters(&pl)?;
+        let reader_proxy = ReaderProxy::read_paramters(&pl)?;
         Ok(DiscoveredReaderData {
             dds_subscription_data,
             reader_proxy,
@@ -234,21 +234,19 @@ impl DiscoveredReaderDataSecure {
         let mut buffer = Vec::new();
         let mut pl = ParameterListSerializer::new(&mut buffer);
         pl.write_header();
-        write_reader_common_parameters(
-            &mut pl,
-            self.dds_subscription_data.parent,
-            self.reader_proxy,
-        );
+        self.dds_subscription_data.parent.write_parameters(&mut pl);
         if self.dds_subscription_data.data_tags != DataTags::default() {
             pl.write_xcdr1_parameter(PID_DATA_TAGS, self.dds_subscription_data.data_tags);
         }
+        self.reader_proxy.write_parameters(&mut pl);
         pl.write_sentinel();
         buffer
     }
 
     pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
         let pl = ParameterList::new(bytes)?;
-        let (parent, reader_proxy) = read_reader_common_parameters(&pl)?;
+        let parent = SubscriptionBuiltinTopicData::read_parameters(&pl)?;
+        let reader_proxy = ReaderProxy::read_paramters(&pl)?;
         let data_tags = pl.get_optional_parameter_xdcr(PID_DATA_TAGS, Default::default())?;
         Ok(DiscoveredReaderDataSecure {
             dds_subscription_data: SubscriptionBuiltinTopicDataSecure { parent, data_tags },
