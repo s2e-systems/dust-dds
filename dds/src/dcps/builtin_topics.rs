@@ -1,15 +1,16 @@
 use alloc::{string::String, vec::Vec};
 
 use super::infrastructure::qos_policy::{
-    DataRepresentationQosPolicy, DeadlineQosPolicy, DestinationOrderQosPolicy, DurabilityQosPolicy,
-    GroupDataQosPolicy, HistoryQosPolicy, LatencyBudgetQosPolicy, LifespanQosPolicy,
-    LivelinessQosPolicy, OwnershipQosPolicy, OwnershipStrengthQosPolicy, PartitionQosPolicy,
-    PresentationQosPolicy, PropertyQosPolicy, ReliabilityQosPolicy, ResourceLimitsQosPolicy,
-    TimeBasedFilterQosPolicy, TopicDataQosPolicy, TransportPriorityQosPolicy, UserDataQosPolicy,
+    DataRepresentationQosPolicy, DataTags, DeadlineQosPolicy, DestinationOrderQosPolicy,
+    DurabilityQosPolicy, GroupDataQosPolicy, HistoryQosPolicy, LatencyBudgetQosPolicy,
+    LifespanQosPolicy, LivelinessQosPolicy, OwnershipQosPolicy, OwnershipStrengthQosPolicy,
+    PartitionQosPolicy, PresentationQosPolicy, PropertyQosPolicy, ReliabilityQosPolicy,
+    ResourceLimitsQosPolicy, TimeBasedFilterQosPolicy, TopicDataQosPolicy,
+    TransportPriorityQosPolicy, UserDataQosPolicy,
 };
 use crate::{
     dcps::data_representation_builtin_endpoints::parameter_id_values::{
-        PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT, PID_DATA_REPRESENTATION, PID_DEADLINE,
+        PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT, PID_DATA_REPRESENTATION, PID_DATA_TAGS, PID_DEADLINE,
         PID_DESTINATION_ORDER, PID_DURABILITY, PID_ENDPOINT_GUID,
         PID_ENDPOINT_SECURITY_PROTECTION_INFO,
         PID_ENDPOINT_SECURITY_SYMMETRIC_CIPHER_ALGORITHM_INFO, PID_GROUP_DATA, PID_HISTORY,
@@ -58,6 +59,21 @@ pub const DCPS_PARTICIPANT_MESSAGE: &str = "DCPSParticipantMessage";
 
 /// Topic name of the secure built-in participant discovery topic
 pub const DCPS_PARTICIPANTS_SECURE: &str = "DCPSParticipantsSecure";
+
+/// Topic name of the secure built-in publication discovery topic
+pub const DCPS_PUBLICATIONS_SECURE: &str = "DCPSPublicationsSecure";
+
+/// Topic name of the secure built-in subscription discovery topic
+pub const DCPS_SUBSCRIPTIONS_SECURE: &str = "DCPSSubscriptionsSecure";
+
+/// Topic name of the secure built-in participant message topic
+pub const DCPS_PARTICIPANT_MESSAGE_SECURE: &str = "DCPSParticipantMessageSecure";
+
+/// Topic name of the built-in participant stateless authentication message topic
+pub const DCPS_PARTICIPANT_STATELESS_MESSAGE: &str = "DCPSParticipantStatelessMessage";
+
+/// Topic name of the secure built-in participant volatile key exchange message topic
+pub const DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE: &str = "DCPSParticipantVolatileMessageSecure";
 
 /// Structure representing the instance handle (or key) of an entity.
 #[derive(Debug, PartialEq, Eq, Clone, Default, TypeSupport)]
@@ -445,6 +461,27 @@ impl PublicationBuiltinTopicData {
     }
 }
 
+/// Structure representing a discovered [`DataWriter`](crate::publication::data_writer::DataWriter) secure data.
+#[derive(Debug, PartialEq, Eq, Clone, TypeSupport)]
+#[dust_dds(extensibility = "mutable", base_type = PublicationBuiltinTopicData)]
+pub struct PublicationBuiltinTopicDataSecure {
+    pub(crate) parent: PublicationBuiltinTopicData,
+    #[dust_dds(id=PID_DATA_TAGS as u32, optional)]
+    pub(crate) data_tags: DataTags,
+}
+
+impl PublicationBuiltinTopicDataSecure {
+    /// Get the value of the base type.
+    pub fn base_type(&self) -> &PublicationBuiltinTopicData {
+        &self.parent
+    }
+
+    /// Get the data tags of the discovered writer.
+    pub fn data_tags(&self) -> &DataTags {
+        &self.data_tags
+    }
+}
+
 /// Structure representing a discovered [`DataReader`](crate::subscription::data_reader::DataReader).
 #[derive(Debug, PartialEq, Eq, Clone, TypeSupport)]
 #[dust_dds(extensibility = "mutable")]
@@ -602,15 +639,40 @@ impl SubscriptionBuiltinTopicData {
     }
 }
 
+/// Structure representing a discovered [`DataReader`](crate::subscription::data_reader::DataReader) secure data.
+#[derive(Debug, PartialEq, Eq, Clone, TypeSupport)]
+#[dust_dds(extensibility = "mutable", base_type = SubscriptionBuiltinTopicData)]
+pub struct SubscriptionBuiltinTopicDataSecure {
+    pub(crate) parent: SubscriptionBuiltinTopicData,
+    #[dust_dds(id=PID_DATA_TAGS as u32, optional)]
+    pub(crate) data_tags: DataTags,
+}
+
+impl SubscriptionBuiltinTopicDataSecure {
+    /// Get the value of the base type.
+    pub fn base_type(&self) -> &SubscriptionBuiltinTopicData {
+        &self.parent
+    }
+
+    /// Get the data tags of the discovered reader.
+    pub fn data_tags(&self) -> &DataTags {
+        &self.data_tags
+    }
+}
+
 /// Type representing an array of 4 octets.
 pub type OctetArray4 = [u8; 4];
 
 /// Type representing a sequence of octets.
 pub type OctetSeq = Vec<u8>;
 
-/// Structure representing a message transmitted through the [`DCPS_PARTICIPANT_MESSAGE`] topic.
+/// Structure representing a message transmitted through the [`DCPS_PARTICIPANT_MESSAGE`] and [`DCPS_PARTICIPANT_MESSAGE_SECURE`] topics.
+#[derive(Debug, PartialEq, Eq, Clone, TypeSupport)]
+#[dust_dds(extensibility = "final")]
 pub struct ParticipantMessageData {
+    #[dust_dds(key)]
     pub(crate) participant_guid_prefix: GuidPrefix,
+    #[dust_dds(key)]
     pub(crate) kind: OctetArray4,
     pub(crate) data: OctetSeq,
 }
@@ -736,3 +798,9 @@ impl ParticipantGenericMessage {
         &self.message_data
     }
 }
+
+/// Type representing a stateless authentication message (DDS Security 7.5.3.2).
+pub type ParticipantStatelessMessage = ParticipantGenericMessage;
+
+/// Type representing a volatile secure key-exchange message (DDS Security 7.5.4.2).
+pub type ParticipantVolatileMessageSecure = ParticipantGenericMessage;

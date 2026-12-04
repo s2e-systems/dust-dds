@@ -1,9 +1,14 @@
 use super::builtin_constants::{TYPE_LOOKUP_REPLY_TOPIC_NAME, TYPE_LOOKUP_REQUEST_TOPIC_NAME};
 use crate::{
     builtin_topics::{
-        DCPS_PARTICIPANT, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_SUBSCRIPTION,
-        DCPS_TOPIC, ParticipantBuiltinTopicData, ParticipantBuiltinTopicDataSecure,
-        PublicationBuiltinTopicData, SubscriptionBuiltinTopicData, TopicBuiltinTopicData,
+        DCPS_PARTICIPANT, DCPS_PARTICIPANT_MESSAGE, DCPS_PARTICIPANT_MESSAGE_SECURE,
+        DCPS_PARTICIPANT_STATELESS_MESSAGE, DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE,
+        DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_PUBLICATIONS_SECURE, DCPS_SUBSCRIPTION,
+        DCPS_SUBSCRIPTIONS_SECURE, DCPS_TOPIC, ParticipantBuiltinTopicData,
+        ParticipantBuiltinTopicDataSecure, ParticipantMessageData, ParticipantStatelessMessage,
+        ParticipantVolatileMessageSecure, PublicationBuiltinTopicData,
+        PublicationBuiltinTopicDataSecure, SubscriptionBuiltinTopicData,
+        SubscriptionBuiltinTopicDataSecure, TopicBuiltinTopicData,
     },
     dcps::{
         channels::mpsc::MpscSender,
@@ -101,7 +106,14 @@ pub fn get_topic_type_support<'a>(
         DCPS_PARTICIPANTS_SECURE => Some(ParticipantBuiltinTopicDataSecure::TYPE),
         DCPS_TOPIC => Some(TopicBuiltinTopicData::TYPE),
         DCPS_PUBLICATION => Some(PublicationBuiltinTopicData::TYPE),
+        DCPS_PUBLICATIONS_SECURE => Some(PublicationBuiltinTopicDataSecure::TYPE),
         DCPS_SUBSCRIPTION => Some(SubscriptionBuiltinTopicData::TYPE),
+        DCPS_SUBSCRIPTIONS_SECURE => Some(SubscriptionBuiltinTopicDataSecure::TYPE),
+        DCPS_PARTICIPANT_MESSAGE | DCPS_PARTICIPANT_MESSAGE_SECURE => {
+            Some(ParticipantMessageData::TYPE)
+        }
+        DCPS_PARTICIPANT_STATELESS_MESSAGE => Some(ParticipantStatelessMessage::TYPE),
+        DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE => Some(ParticipantVolatileMessageSecure::TYPE),
         TYPE_LOOKUP_REQUEST_TOPIC_NAME => Some(TypeLookupRequest::TYPE),
         TYPE_LOOKUP_REPLY_TOPIC_NAME => Some(TypeLookupReply::TYPE),
         _ => locally_created_topic_list

@@ -1,8 +1,13 @@
 use crate::{
     builtin_topics::{
-        DCPS_PARTICIPANT, DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_SUBSCRIPTION,
-        DCPS_TOPIC, ParticipantBuiltinTopicData, ParticipantBuiltinTopicDataSecure,
-        PublicationBuiltinTopicData, SubscriptionBuiltinTopicData, TopicBuiltinTopicData,
+        DCPS_PARTICIPANT, DCPS_PARTICIPANT_MESSAGE, DCPS_PARTICIPANT_MESSAGE_SECURE,
+        DCPS_PARTICIPANT_STATELESS_MESSAGE, DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE,
+        DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_PUBLICATIONS_SECURE, DCPS_SUBSCRIPTION,
+        DCPS_SUBSCRIPTIONS_SECURE, DCPS_TOPIC, ParticipantBuiltinTopicData,
+        ParticipantBuiltinTopicDataSecure, ParticipantMessageData, ParticipantStatelessMessage,
+        ParticipantVolatileMessageSecure, PublicationBuiltinTopicData,
+        PublicationBuiltinTopicDataSecure, SubscriptionBuiltinTopicData,
+        SubscriptionBuiltinTopicDataSecure, TopicBuiltinTopicData,
     },
     dcps::{
         channels::rpc::rpc_channel,
@@ -14,6 +19,7 @@ use crate::{
                 ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_ANNOUNCER,
                 ENTITYID_SEDP_BUILTIN_TOPICS_ANNOUNCER, ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
                 ENTITYID_TL_SVC_REPLY_WRITER, ENTITYID_TL_SVC_REQ_WRITER,
+                PARTICIPANT_STATELESS_WRITER_QOS, PARTICIPANT_VOLATILE_SECURE_WRITER_QOS,
                 TYPE_LOOKUP_REPLY_TOPIC_NAME, TYPE_LOOKUP_REQUEST_TOPIC_NAME,
                 TYPE_LOOKUP_WRITER_QOS,
             },
@@ -49,7 +55,15 @@ use crate::{
     rtps::{stateful_writer::RtpsStatefulWriter, stateless_writer::RtpsStatelessWriter},
     runtime::{Either3, TaskHandle, select3_future},
     security::{
-        builtin_constants::ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+        builtin_constants::{
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER,
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+            ENTITYID_TL_SVC_REPLY_SECURE_WRITER, ENTITYID_TL_SVC_REQ_SECURE_WRITER,
+        },
         plugins::{
             access_control::AccessControl,
             authentication::{Authentication, ValidateLocalIdentityOut},
@@ -290,9 +304,9 @@ impl DcpsParticipantFactory {
         let participant_message_writer = DataWriterEntity::new(
             InstanceHandle::new(participant_message_writer_transport_writer.guid().into()),
             participant_message_writer_transport_writer,
-            Arc::from(DCPS_SUBSCRIPTION),
+            Arc::from(DCPS_PARTICIPANT_MESSAGE),
             sedp_data_writer_qos(),
-            KeyHolderType::new(&SubscriptionBuiltinTopicData::TYPE),
+            KeyHolderType::new(&ParticipantMessageData::TYPE),
         );
 
         let type_lookup_request_transport_writer = RtpsStatefulWriter::new(
@@ -319,40 +333,122 @@ impl DcpsParticipantFactory {
             KeyHolderType::new(&TypeLookupReply::TYPE),
         );
 
-        let dcps_participant_secure_writer = if security_info.is_some() {
-            let dcps_participant_secure_transport_writer = RtpsStatefulWriter::new(
-                Guid::new(
-                    guid_prefix,
-                    ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
-                ),
-                fragment_size,
-            );
-            Some(DataWriterEntity::new(
-                InstanceHandle::new(dcps_participant_secure_transport_writer.guid().into()),
-                dcps_participant_secure_transport_writer,
-                Arc::from(DCPS_PARTICIPANTS_SECURE),
+        let has_security = security_info.is_some();
+        let create_stateful_secure_writer =
+            |entity_id,
+             topic_name: &str,
+             qos: DataWriterQos,
+             dynamic_type: &dust_dds::xtypes::dynamic_type::DynamicType<'static>| {
+                let transport_writer =
+                    RtpsStatefulWriter::new(Guid::new(guid_prefix, entity_id), fragment_size);
+                DataWriterEntity::new(
+                    InstanceHandle::new(transport_writer.guid().into()),
+                    transport_writer,
+                    Arc::from(topic_name),
+                    qos,
+                    KeyHolderType::new(dynamic_type),
+                )
+            };
+
+        let dcps_participant_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+                DCPS_PARTICIPANTS_SECURE,
                 sedp_data_writer_qos(),
-                KeyHolderType::new(&ParticipantBuiltinTopicDataSecure::TYPE),
-            ))
-        } else {
-            None
-        };
+                &ParticipantBuiltinTopicDataSecure::TYPE,
+            )
+        });
+
+        let dcps_publications_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+                DCPS_PUBLICATIONS_SECURE,
+                sedp_data_writer_qos(),
+                &PublicationBuiltinTopicDataSecure::TYPE,
+            )
+        });
+
+        let dcps_subscriptions_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+                DCPS_SUBSCRIPTIONS_SECURE,
+                sedp_data_writer_qos(),
+                &SubscriptionBuiltinTopicDataSecure::TYPE,
+            )
+        });
+
+        let participant_message_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+                DCPS_PARTICIPANT_MESSAGE_SECURE,
+                sedp_data_writer_qos(),
+                &ParticipantMessageData::TYPE,
+            )
+        });
+
+        let participant_stateless_message_writer = has_security.then(|| {
+            let transport_writer = RtpsStatelessWriter::new(Guid::new(
+                guid_prefix,
+                ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER,
+            ));
+            DataWriterEntity::new(
+                InstanceHandle::new(transport_writer.guid().into()),
+                transport_writer,
+                Arc::from(DCPS_PARTICIPANT_STATELESS_MESSAGE),
+                PARTICIPANT_STATELESS_WRITER_QOS,
+                KeyHolderType::new(&ParticipantStatelessMessage::TYPE),
+            )
+        });
+
+        let participant_volatile_message_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER,
+                DCPS_PARTICIPANT_VOLATILE_MESSAGE_SECURE,
+                PARTICIPANT_VOLATILE_SECURE_WRITER_QOS,
+                &ParticipantVolatileMessageSecure::TYPE,
+            )
+        });
+
+        let type_lookup_request_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_TL_SVC_REQ_SECURE_WRITER,
+                TYPE_LOOKUP_REQUEST_TOPIC_NAME,
+                TYPE_LOOKUP_WRITER_QOS,
+                &TypeLookupRequest::TYPE,
+            )
+        });
+
+        let type_lookup_reply_secure_writer = has_security.then(|| {
+            create_stateful_secure_writer(
+                ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
+                TYPE_LOOKUP_REPLY_TOPIC_NAME,
+                TYPE_LOOKUP_WRITER_QOS,
+                &TypeLookupReply::TYPE,
+            )
+        });
 
         let builtin_publisher = BuiltinPublisher {
             dcps_participant_writer,
-            dcps_participant_secure_writer,
             dcps_topics_writer,
             dcps_publications_writer,
             dcps_subscriptions_writer,
             participant_message_writer,
             type_lookup_request_writer,
             type_lookup_reply_writer,
+            dcps_participant_secure_writer,
+            dcps_publications_secure_writer,
+            dcps_subscriptions_secure_writer,
+            participant_message_secure_writer,
+            participant_stateless_message_writer,
+            participant_volatile_message_secure_writer,
+            type_lookup_request_secure_writer,
+            type_lookup_reply_secure_writer,
             enabled: false,
         };
 
         let participant_handle = InstanceHandle::new(guid.into());
 
-        let builtin_subscriber = BuiltinSubscriber::new(guid.prefix(), security_info.is_some());
+        let builtin_subscriber = BuiltinSubscriber::new(guid.prefix(), has_security);
 
         let domain_participant = DomainParticipantEntity {
             domain_id,

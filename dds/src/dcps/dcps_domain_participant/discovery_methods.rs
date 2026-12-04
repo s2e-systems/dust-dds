@@ -1,18 +1,23 @@
 use crate::{
     builtin_topics::{
-        BuiltInTopicKey, ParticipantBuiltinTopicData, PublicationBuiltinTopicData,
-        SubscriptionBuiltinTopicData, TopicBuiltinTopicData,
+        BuiltInTopicKey, ParticipantBuiltinTopicData, ParticipantBuiltinTopicDataSecure,
+        PublicationBuiltinTopicData, PublicationBuiltinTopicDataSecure,
+        SubscriptionBuiltinTopicData, SubscriptionBuiltinTopicDataSecure, TopicBuiltinTopicData,
     },
     dcps::{
         data_representation_builtin_endpoints::{
-            discovered_reader_data::{DiscoveredReaderData, ReaderProxy},
+            discovered_reader_data::{
+                DiscoveredReaderData, DiscoveredReaderDataSecure, ReaderProxy,
+            },
             discovered_topic_data::DiscoveredTopicData,
-            discovered_writer_data::{DiscoveredWriterData, WriterProxy},
+            discovered_writer_data::{
+                DiscoveredWriterData, DiscoveredWriterDataSecure, WriterProxy,
+            },
             parameter_id_values::PID_ENDPOINT_GUID,
             rtps_data_representation_serialization::ParameterListSerializer,
             spdp_discovered_participant_data::{
                 BuiltinEndpointQos, BuiltinEndpointSet, ParticipantProxy,
-                SpdpDiscoveredParticipantData,
+                SpdpDiscoveredParticipantData, SpdpDiscoveredParticipantDataSecure,
             },
             type_lookup::{
                 RemoteExceptionCode, ReplyHeader, RequestHeader, SampleIdentity, TypeLookupCall,
@@ -34,7 +39,7 @@ use crate::{
                 ENTITYID_TL_SVC_REQ_READER, ENTITYID_TL_SVC_REQ_WRITER,
             },
             data_reader_entity::DataReaderEntity,
-            data_writer_entity::IncompatibleSubscriptions,
+            data_writer_entity::{DataWriterEntity, IncompatibleSubscriptions},
             participant_entity::{
                 DcpsDomainParticipant, DcpsParticipantSecurityInfo, DiscoveredParticipantInfo,
                 DomainParticipantEntity,
@@ -70,12 +75,31 @@ use crate::{
     },
     rtps::{
         self,
+        stateful_reader::RtpsStatefulReader,
+        stateful_writer::RtpsStatefulWriter,
         types::{DurabilityKind, PROTOCOLVERSION, ReliabilityKind, VENDOR_ID_S2E},
     },
-    security::types::{
-        PARTICIPANT_SECURITY_ATTRIBUTES_INFO_DEFAULT, ParticipantSecurityProtectionInfo,
+    security::{
+        builtin_constants::{
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER,
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER,
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER,
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER,
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER,
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+            ENTITYID_TL_SVC_REPLY_SECURE_READER, ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
+            ENTITYID_TL_SVC_REQ_SECURE_READER, ENTITYID_TL_SVC_REQ_SECURE_WRITER,
+        },
+        types::{
+            BuiltinEndpointSetExt, PARTICIPANT_SECURITY_ATTRIBUTES_INFO_DEFAULT,
+            ParticipantSecurityProtectionInfo,
+        },
     },
-    transport::types::{ENTITYID_UNKNOWN, Guid, GuidPrefix},
+    transport::types::{ENTITYID_UNKNOWN, EntityId, Guid, GuidPrefix},
     xtypes::{
         serializer::serialize_cdr2_le,
         type_object::{TypeIdentifier, TypeIdentifierTypeObjectPair, TypeObject},
@@ -119,6 +143,22 @@ impl DcpsDomainParticipant {
             let builtin_topic_key = *self.domain_participant.instance_handle.as_ref();
             let guid = Guid::from(builtin_topic_key);
             let participant_builtin_topic_data = self.participant_builtin_topic_data();
+            let mut builtin_endpoints_mask = BuiltinEndpointSet::default().0;
+            if self.security_info.is_some() {
+                builtin_endpoints_mask |=
+                    BuiltinEndpointSet::SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER
+                        | BuiltinEndpointSet::SEDP_BUILTIN_PUBLICATIONS_SECURE_READER
+                        | BuiltinEndpointSet::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER
+                        | BuiltinEndpointSet::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_STATELESS_MESSAGE_WRITER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_STATELESS_MESSAGE_READER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_WRITER
+                        | BuiltinEndpointSet::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_READER
+                        | BuiltinEndpointSet::SPDP_BUILTIN_PARTICIPANT_SECURE_WRITER
+                        | BuiltinEndpointSet::SPDP_BUILTIN_PARTICIPANT_SECURE_READER;
+            }
             let participant_proxy = ParticipantProxy {
                 domain_id: Some(self.domain_participant.domain_id),
                 domain_tag,
@@ -138,20 +178,15 @@ impl DcpsDomainParticipant {
                 default_multicast_locator_list: transport_participant
                     .default_multicast_locator_list()
                     .to_vec(),
-                available_builtin_endpoints: BuiltinEndpointSet::default(),
+                available_builtin_endpoints: BuiltinEndpointSet::new(builtin_endpoints_mask),
                 manual_liveliness_count: 0,
                 builtin_endpoint_qos: BuiltinEndpointQos::default(),
             };
             let spdp_discovered_participant_data = SpdpDiscoveredParticipantData {
-                dds_participant_data: participant_builtin_topic_data,
-                participant_proxy,
+                dds_participant_data: participant_builtin_topic_data.clone(),
+                participant_proxy: participant_proxy.clone(),
                 lease_duration: Duration::new(100, 0),
-                discovered_participant_list: self
-                    .domain_participant
-                    .discovered_participant_list
-                    .iter()
-                    .map(|p| InstanceHandle::new(p.dds_participant_data.key().value))
-                    .collect(),
+                discovered_participant_list: Vec::new(),
             };
 
             {
@@ -179,6 +214,37 @@ impl DcpsDomainParticipant {
                 .dcps_participant_writer
                 .transport_writer
                 .write_message(transport_participant);
+
+            if let (Some(security_data), Some(secure_writer)) = (
+                &self.security_info,
+                &mut self
+                    .domain_participant
+                    .builtin_publisher
+                    .dcps_participant_secure_writer,
+            ) {
+                let secure_data = SpdpDiscoveredParticipantDataSecure {
+                    dds_participant_data: ParticipantBuiltinTopicDataSecure {
+                        parent: participant_builtin_topic_data,
+                        identity_status_token: security_data.identity_status_token.clone(),
+                    },
+                    participant_proxy,
+                    lease_duration: Duration::new(100, 0),
+                    discovered_participant_list: Vec::new(),
+                };
+                secure_writer
+                    .write_w_timestamp(
+                        self.domain_participant.instance_handle,
+                        secure_data.into_bytes(),
+                        now,
+                        now,
+                        None,
+                        None,
+                    )
+                    .ok();
+                secure_writer
+                    .transport_writer
+                    .write_message(transport_participant, now);
+            }
         }
     }
 
@@ -203,13 +269,32 @@ impl DcpsDomainParticipant {
             let instance_handle = InstanceHandle::new(topic_key_data.value);
             let serialized_key = topic_key_data.into_bytes();
 
-            dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
-                .ok();
+            dw.unregister_w_timestamp(
+                instance_handle,
+                serialized_key.clone(),
+                timestamp,
+                None,
+                None,
+            )
+            .ok();
             self.domain_participant
                 .builtin_publisher
                 .dcps_participant_writer
                 .transport_writer
                 .write_message(transport_participant);
+
+            if let Some(secure_writer) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_participant_secure_writer
+            {
+                secure_writer
+                    .unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
+                    .ok();
+                secure_writer
+                    .transport_writer
+                    .write_message(transport_participant, timestamp);
+            }
         }
     }
 
@@ -548,6 +633,42 @@ impl DcpsDomainParticipant {
             unicast_locator_list: vec![],
             multicast_locator_list: vec![],
         };
+        let is_discovery_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+        let sample_instance_handle = data_writer.transport_writer.guid().into();
+        let data_tags = data_writer.qos.data_tags.clone();
+
+        if is_discovery_protected {
+            if let Some(dw) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_publications_secure_writer
+            {
+                let discovered_writer_data_secure = DiscoveredWriterDataSecure {
+                    dds_publication_data: PublicationBuiltinTopicDataSecure {
+                        parent: dds_publication_data,
+                        data_tags,
+                    },
+                    writer_proxy,
+                };
+                let serialized_data = discovered_writer_data_secure.into_bytes();
+                dw.write_w_timestamp(
+                    sample_instance_handle,
+                    serialized_data,
+                    now,
+                    now,
+                    None,
+                    None,
+                )
+                .ok();
+                dw.transport_writer
+                    .write_message(transport_participant, now);
+                return;
+            }
+        }
+
         let discovered_writer_data = DiscoveredWriterData {
             dds_publication_data,
             writer_proxy,
@@ -558,7 +679,6 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_publisher
                 .dcps_publications_writer;
-            let sample_instance_handle = data_writer.transport_writer.guid().into();
             let serialized_data = discovered_writer_data.into_bytes();
             let sample_timestamp = now;
             dw.write_w_timestamp(
@@ -586,17 +706,35 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
         let timestamp = now;
+        let is_discovery_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+        let topic_key_data = BuiltInTopicKey {
+            value: data_writer.transport_writer.guid().into(),
+        };
+        let instance_handle = InstanceHandle::new(topic_key_data.value);
+        let serialized_key = topic_key_data.into_bytes();
+
+        if is_discovery_protected {
+            if let Some(dw) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_publications_secure_writer
+            {
+                dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
+                    .ok();
+                dw.transport_writer
+                    .write_message(transport_participant, now);
+                return;
+            }
+        }
+
         {
             let dw = &mut self
                 .domain_participant
                 .builtin_publisher
                 .dcps_publications_writer;
-            let topic_key_data = BuiltInTopicKey {
-                value: data_writer.transport_writer.guid().into(),
-            };
-            let instance_handle = InstanceHandle::new(topic_key_data.value);
-            let serialized_key = topic_key_data.into_bytes();
-
             dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                 .ok();
         }
@@ -700,6 +838,42 @@ impl DcpsDomainParticipant {
             multicast_locator_list: vec![],
             expects_inline_qos: false,
         };
+        let is_discovery_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+        let sample_instance_handle = data_reader.transport_reader.guid().into();
+        let data_tags = data_reader.qos.data_tags.clone();
+
+        if is_discovery_protected {
+            if let Some(dw) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_subscriptions_secure_writer
+            {
+                let discovered_reader_data_secure = DiscoveredReaderDataSecure {
+                    dds_subscription_data: SubscriptionBuiltinTopicDataSecure {
+                        parent: dds_subscription_data,
+                        data_tags,
+                    },
+                    reader_proxy,
+                };
+                let serialized_data = discovered_reader_data_secure.into_bytes();
+                dw.write_w_timestamp(
+                    sample_instance_handle,
+                    serialized_data,
+                    now,
+                    now,
+                    None,
+                    None,
+                )
+                .ok();
+                dw.transport_writer
+                    .write_message(transport_participant, now);
+                return;
+            }
+        }
+
         let discovered_reader_data = DiscoveredReaderData {
             dds_subscription_data,
             reader_proxy,
@@ -710,7 +884,6 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_publisher
                 .dcps_subscriptions_writer;
-            let sample_instance_handle = data_reader.transport_reader.guid().into();
             let serialized_data = discovered_reader_data.into_bytes();
             let sample_timestamp = now;
             dw.write_w_timestamp(
@@ -738,17 +911,35 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
         let timestamp = now;
+        let is_discovery_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+        let topic_key_data = BuiltInTopicKey {
+            value: data_reader.transport_reader.guid().into(),
+        };
+        let instance_handle = InstanceHandle::new(topic_key_data.value);
+        let serialized_key = topic_key_data.into_bytes();
+
+        if is_discovery_protected {
+            if let Some(dw) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_subscriptions_secure_writer
+            {
+                dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
+                    .ok();
+                dw.transport_writer
+                    .write_message(transport_participant, now);
+                return;
+            }
+        }
+
         {
             let dw = &mut self
                 .domain_participant
                 .builtin_publisher
                 .dcps_subscriptions_writer;
-            let topic_key_data = BuiltInTopicKey {
-                value: data_reader.transport_reader.guid().into(),
-            };
-            let instance_handle = InstanceHandle::new(topic_key_data.value);
-            let serialized_key = topic_key_data.into_bytes();
-
             dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                 .ok();
         }
@@ -2082,6 +2273,7 @@ impl DcpsDomainParticipant {
         &mut self,
         type_lookup_request: TypeLookupRequest,
         now: Time,
+        is_secure: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
         match type_lookup_request.call {
@@ -2100,10 +2292,23 @@ impl DcpsDomainParticipant {
                     }
                 }
                 if !types.is_empty() {
-                    let type_lookup_reply_writer = &mut self
-                        .domain_participant
-                        .builtin_publisher
-                        .type_lookup_reply_writer;
+                    let type_lookup_reply_writer = if is_secure {
+                        self.domain_participant
+                            .builtin_publisher
+                            .type_lookup_reply_secure_writer
+                            .as_mut()
+                            .unwrap_or(
+                                &mut self
+                                    .domain_participant
+                                    .builtin_publisher
+                                    .type_lookup_reply_writer,
+                            )
+                    } else {
+                        &mut self
+                            .domain_participant
+                            .builtin_publisher
+                            .type_lookup_reply_writer
+                    };
                     let type_lookup_reply = TypeLookupReply {
                         header: ReplyHeader {
                             related_request_id: type_lookup_request.header.request_id.clone(),
@@ -2145,10 +2350,23 @@ impl DcpsDomainParticipant {
                         .type_register
                         .get_type_dependencies_with_size(&type_id)
                     {
-                        let type_lookup_reply_writer = &mut self
-                            .domain_participant
-                            .builtin_publisher
-                            .type_lookup_reply_writer;
+                        let type_lookup_reply_writer = if is_secure {
+                            self.domain_participant
+                                .builtin_publisher
+                                .type_lookup_reply_secure_writer
+                                .as_mut()
+                                .unwrap_or(
+                                    &mut self
+                                        .domain_participant
+                                        .builtin_publisher
+                                        .type_lookup_reply_writer,
+                                )
+                        } else {
+                            &mut self
+                                .domain_participant
+                                .builtin_publisher
+                                .type_lookup_reply_writer
+                        };
                         let type_lookup_reply = TypeLookupReply {
                             header: ReplyHeader {
                                 related_request_id: type_lookup_request.header.request_id.clone(),
@@ -2842,6 +3060,10 @@ impl DcpsDomainParticipant {
                 self.add_matched_service_request_data_writer(discovered_participant_data);
                 self.add_matched_service_reply_data_reader(discovered_participant_data);
                 self.add_matched_service_reply_data_writer(discovered_participant_data);
+                self.add_matched_security_builtin_endpoints(
+                    discovered_participant_data,
+                    is_remote_authenticated,
+                );
             } else if let Some(p) = self
                 .domain_participant
                 .discovered_participant_list
@@ -2940,6 +3162,7 @@ impl DcpsDomainParticipant {
         self.remove_matched_service_request_data_writer(prefix);
         self.remove_matched_service_reply_data_reader(prefix);
         self.remove_matched_service_reply_data_writer(prefix);
+        self.remove_matched_security_builtin_endpoints(prefix);
         true
     }
 
@@ -3535,6 +3758,265 @@ impl DcpsDomainParticipant {
             .type_lookup_reply_reader;
         let guid = Guid::new(prefix, ENTITYID_TL_SVC_REPLY_WRITER);
         dr.transport_reader.delete_matched_writer(guid);
+    }
+
+    fn add_matched_security_builtin_endpoints(
+        &mut self,
+        discovered_participant_data: &SpdpDiscoveredParticipantData,
+        is_remote_authenticated: bool,
+    ) {
+        let endpoints = &discovered_participant_data
+            .participant_proxy
+            .available_builtin_endpoints;
+        let guid_prefix = discovered_participant_data.participant_proxy.guid_prefix;
+        let unicast_locators = &discovered_participant_data
+            .participant_proxy
+            .metatraffic_unicast_locator_list;
+        let multicast_locators = &discovered_participant_data
+            .participant_proxy
+            .metatraffic_multicast_locator_list;
+
+        if endpoints.has(BuiltinEndpointSet::BUILTIN_PARTICIPANT_STATELESS_MESSAGE_READER) {
+            if let Some(stateless_writer) = &mut self
+                .domain_participant
+                .builtin_publisher
+                .participant_stateless_message_writer
+            {
+                for &locator in unicast_locators.iter().chain(multicast_locators.iter()) {
+                    stateless_writer
+                        .transport_writer
+                        .reader_locator_add(locator);
+                }
+            }
+        }
+
+        if !is_remote_authenticated {
+            return;
+        }
+
+        let match_reader = |writer_opt: Option<&mut DataWriterEntity<RtpsStatefulWriter>>,
+                            has_remote_reader: bool,
+                            remote_reader_entity_id: EntityId,
+                            durability_kind: DurabilityKind| {
+            if let (Some(dw), true) = (writer_opt, has_remote_reader) {
+                dw.transport_writer
+                    .add_matched_reader(rtps::types::ReaderProxy {
+                        remote_reader_guid: Guid::new(guid_prefix, remote_reader_entity_id),
+                        remote_group_entity_id: ENTITYID_UNKNOWN,
+                        reliability_kind: ReliabilityKind::Reliable,
+                        durability_kind,
+                        unicast_locator_list: unicast_locators.clone(),
+                        multicast_locator_list: multicast_locators.clone(),
+                        expects_inline_qos: false,
+                    });
+            }
+        };
+
+        let match_writer = |reader_opt: Option<&mut DataReaderEntity<RtpsStatefulReader>>,
+                            has_remote_writer: bool,
+                            remote_writer_entity_id: EntityId,
+                            durability_kind: DurabilityKind| {
+            if let (Some(dr), true) = (reader_opt, has_remote_writer) {
+                dr.transport_reader
+                    .add_matched_writer(&rtps::types::WriterProxy {
+                        remote_writer_guid: Guid::new(guid_prefix, remote_writer_entity_id),
+                        remote_group_entity_id: ENTITYID_UNKNOWN,
+                        reliability_kind: ReliabilityKind::Reliable,
+                        durability_kind,
+                        unicast_locator_list: unicast_locators.clone(),
+                        multicast_locator_list: multicast_locators.clone(),
+                    });
+            }
+        };
+
+        let pub_builtin = &mut self.domain_participant.builtin_publisher;
+        let sub_builtin = &mut self.domain_participant.builtin_subscriber;
+
+        match_reader(
+            pub_builtin.dcps_participant_secure_writer.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SPDP_BUILTIN_PARTICIPANT_SECURE_READER),
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER,
+            DurabilityKind::TransientLocal,
+        );
+        match_writer(
+            sub_builtin.dcps_participant_secure_reader.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SPDP_BUILTIN_PARTICIPANT_SECURE_WRITER),
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+            DurabilityKind::TransientLocal,
+        );
+
+        match_reader(
+            pub_builtin.dcps_publications_secure_writer.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SEDP_BUILTIN_PUBLICATIONS_SECURE_READER),
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER,
+            DurabilityKind::TransientLocal,
+        );
+        match_writer(
+            sub_builtin.dcps_publications_secure_reader.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER),
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+            DurabilityKind::TransientLocal,
+        );
+
+        match_reader(
+            pub_builtin.dcps_subscriptions_secure_writer.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER),
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER,
+            DurabilityKind::TransientLocal,
+        );
+        match_writer(
+            sub_builtin.dcps_subscriptions_secure_reader.as_mut(),
+            endpoints.has(BuiltinEndpointSet::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER),
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+            DurabilityKind::TransientLocal,
+        );
+
+        match_reader(
+            pub_builtin.participant_message_secure_writer.as_mut(),
+            endpoints.has(BuiltinEndpointSet::BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
+            DurabilityKind::TransientLocal,
+        );
+        match_writer(
+            sub_builtin.participant_message_secure_reader.as_mut(),
+            endpoints.has(BuiltinEndpointSet::BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+            DurabilityKind::TransientLocal,
+        );
+
+        match_reader(
+            pub_builtin
+                .participant_volatile_message_secure_writer
+                .as_mut(),
+            endpoints.has(BuiltinEndpointSet::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_READER),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER,
+            DurabilityKind::Volatile,
+        );
+        match_writer(
+            sub_builtin
+                .participant_volatile_message_secure_reader
+                .as_mut(),
+            endpoints.has(BuiltinEndpointSet::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_WRITER),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER,
+            DurabilityKind::Volatile,
+        );
+
+        if let Some(endpoints_ext) = &discovered_participant_data
+            .dds_participant_data
+            .available_builtin_endpoints_ext
+        {
+            match_reader(
+                pub_builtin.type_lookup_request_secure_writer.as_mut(),
+                endpoints_ext.has(BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER),
+                ENTITYID_TL_SVC_REQ_SECURE_READER,
+                DurabilityKind::Volatile,
+            );
+            match_writer(
+                sub_builtin.type_lookup_request_secure_reader.as_mut(),
+                endpoints_ext.has(BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER),
+                ENTITYID_TL_SVC_REQ_SECURE_WRITER,
+                DurabilityKind::Volatile,
+            );
+            match_reader(
+                pub_builtin.type_lookup_reply_secure_writer.as_mut(),
+                endpoints_ext.has(BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER),
+                ENTITYID_TL_SVC_REPLY_SECURE_READER,
+                DurabilityKind::Volatile,
+            );
+            match_writer(
+                sub_builtin.type_lookup_reply_secure_reader.as_mut(),
+                endpoints_ext.has(BuiltinEndpointSetExt::TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER),
+                ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
+                DurabilityKind::Volatile,
+            );
+        }
+    }
+
+    fn remove_matched_security_builtin_endpoints(&mut self, prefix: GuidPrefix) {
+        let pub_builtin = &mut self.domain_participant.builtin_publisher;
+        let sub_builtin = &mut self.domain_participant.builtin_subscriber;
+
+        let remove_reader = |writer_opt: Option<&mut DataWriterEntity<RtpsStatefulWriter>>,
+                             entity_id: EntityId| {
+            if let Some(dw) = writer_opt {
+                dw.transport_writer
+                    .delete_matched_reader(Guid::new(prefix, entity_id));
+            }
+        };
+        let remove_writer = |reader_opt: Option<&mut DataReaderEntity<RtpsStatefulReader>>,
+                             entity_id: EntityId| {
+            if let Some(dr) = reader_opt {
+                dr.transport_reader
+                    .delete_matched_writer(Guid::new(prefix, entity_id));
+            }
+        };
+
+        remove_reader(
+            pub_builtin.dcps_participant_secure_writer.as_mut(),
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.dcps_participant_secure_reader.as_mut(),
+            ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin.dcps_publications_secure_writer.as_mut(),
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.dcps_publications_secure_reader.as_mut(),
+            ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin.dcps_subscriptions_secure_writer.as_mut(),
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.dcps_subscriptions_secure_reader.as_mut(),
+            ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin.participant_message_secure_writer.as_mut(),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.participant_message_secure_reader.as_mut(),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin
+                .participant_volatile_message_secure_writer
+                .as_mut(),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin
+                .participant_volatile_message_secure_reader
+                .as_mut(),
+            ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin.type_lookup_request_secure_writer.as_mut(),
+            ENTITYID_TL_SVC_REQ_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.type_lookup_request_secure_reader.as_mut(),
+            ENTITYID_TL_SVC_REQ_SECURE_WRITER,
+        );
+
+        remove_reader(
+            pub_builtin.type_lookup_reply_secure_writer.as_mut(),
+            ENTITYID_TL_SVC_REPLY_SECURE_READER,
+        );
+        remove_writer(
+            sub_builtin.type_lookup_reply_secure_reader.as_mut(),
+            ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
+        );
     }
 
     #[tracing::instrument(skip(self))]
