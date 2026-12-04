@@ -9,7 +9,9 @@ use super::{
     rtps_data_representation::CdrResult,
 };
 use crate::{
-    builtin_topics::{ParticipantBuiltinTopicData, ParticipantBuiltinTopicDataSecure},
+    builtin_topics::{
+        BuiltInTopicKey, ParticipantBuiltinTopicData, ParticipantBuiltinTopicDataSecure,
+    },
     dcps::data_representation_builtin_endpoints::{
         parameter_id_values::{
             DEFAULT_DOMAIN_TAG, DEFAULT_PARTICIPANT_LEASE_DURATION,
@@ -220,151 +222,147 @@ pub struct SpdpDiscoveredParticipantDataSecure {
     pub(crate) discovered_participant_list: Vec<InstanceHandle>,
 }
 
-fn write_spdp_common_parameters(
-    pl: &mut ParameterListSerializer<'_>,
-    dds_participant_data: ParticipantBuiltinTopicData,
-    participant_proxy: ParticipantProxy,
-    lease_duration: Duration,
-) {
-    if dds_participant_data.user_data != Default::default() {
-        pl.write_xcdr1_parameter(PID_USER_DATA, dds_participant_data.user_data);
-    }
-    if let Some(property) = dds_participant_data.property {
-        if property != PropertyQosPolicy::default() {
-            pl.write_xcdr1_parameter(PID_PROPERTY_LIST, property);
+impl ParticipantBuiltinTopicData {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        if self.user_data != Default::default() {
+            pl.write_xcdr1_parameter(PID_USER_DATA, self.user_data);
+        }
+        if let Some(property) = self.property {
+            if property != PropertyQosPolicy::default() {
+                pl.write_xcdr1_parameter(PID_PROPERTY_LIST, property);
+            }
+        }
+
+        pl.write_xcdr1_parameter(PID_PARTICIPANT_GUID, self.key);
+
+        if let Some(identity_token) = self.identity_token {
+            pl.write_xcdr1_parameter(PID_IDENTITY_TOKEN, identity_token);
+        }
+        if let Some(permissions_token) = self.permissions_token {
+            pl.write_xcdr1_parameter(PID_PERMISSIONS_TOKEN, permissions_token);
+        }
+        if let Some(protection_info) = self.protection_info {
+            pl.write_xcdr1_parameter(PID_PARTICIPANT_SECURITY_PROTECTION_INFO, protection_info);
+        }
+        if let Some(available_builtin_endpoints_ext) = self.available_builtin_endpoints_ext {
+            pl.write_xcdr1_parameter(
+                PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT,
+                available_builtin_endpoints_ext,
+            );
+        }
+        if let Some(digital_signature) = self.digital_signature {
+            pl.write_xcdr1_parameter(
+                PID_PARTICIPANT_SECURITY_DIGITAL_SIGNATURE_ALGORITHM_INFO,
+                digital_signature,
+            );
+        }
+        if let Some(key_establishment) = self.key_establishment {
+            pl.write_xcdr1_parameter(
+                PID_PARTICIPANT_SECURITY_KEY_ESTABLISHMENT_ALGORITHM_INFO,
+                key_establishment,
+            );
+        }
+        if let Some(symmetric_cipher) = self.symmetric_cipher {
+            pl.write_xcdr1_parameter(
+                PID_PARTICIPANT_SECURITY_BUILTIN_EP_SYMMETRIC_CIPHER_ALGORITHM_INFO,
+                symmetric_cipher,
+            );
         }
     }
 
-    pl.write_xcdr1_parameter(PID_PARTICIPANT_GUID, dds_participant_data.key);
-
-    if let Some(identity_token) = dds_participant_data.identity_token {
-        pl.write_xcdr1_parameter(PID_IDENTITY_TOKEN, identity_token);
+    fn read_parameters(pl: &ParameterList<'_>) -> CdrResult<Self> {
+        Ok(Self {
+            key: pl.get_non_optional_parameter_xdcr(PID_PARTICIPANT_GUID)?,
+            user_data: pl
+                .get_optional_parameter_xdcr(PID_USER_DATA, UserDataQosPolicy::default())?,
+            identity_token: pl.get_optional_parameter_xdcr1(PID_IDENTITY_TOKEN)?,
+            permissions_token: pl.get_optional_parameter_xdcr1(PID_PERMISSIONS_TOKEN)?,
+            protection_info: pl
+                .get_optional_parameter_xdcr1(PID_PARTICIPANT_SECURITY_PROTECTION_INFO)?,
+            available_builtin_endpoints_ext: pl
+                .get_optional_parameter_xdcr1(PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT)?,
+            digital_signature: pl.get_optional_parameter_xdcr1(
+                PID_PARTICIPANT_SECURITY_DIGITAL_SIGNATURE_ALGORITHM_INFO,
+            )?,
+            key_establishment: pl.get_optional_parameter_xdcr1(
+                PID_PARTICIPANT_SECURITY_KEY_ESTABLISHMENT_ALGORITHM_INFO,
+            )?,
+            symmetric_cipher: pl.get_optional_parameter_xdcr1(
+                PID_PARTICIPANT_SECURITY_BUILTIN_EP_SYMMETRIC_CIPHER_ALGORITHM_INFO,
+            )?,
+            property: pl.get_optional_parameter_xdcr1(PID_PROPERTY_LIST)?,
+        })
     }
-    if let Some(permissions_token) = dds_participant_data.permissions_token {
-        pl.write_xcdr1_parameter(PID_PERMISSIONS_TOKEN, permissions_token);
-    }
-    if let Some(protection_info) = dds_participant_data.protection_info {
-        pl.write_xcdr1_parameter(PID_PARTICIPANT_SECURITY_PROTECTION_INFO, protection_info);
-    }
-    if let Some(available_builtin_endpoints_ext) =
-        dds_participant_data.available_builtin_endpoints_ext
-    {
-        pl.write_xcdr1_parameter(
-            PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT,
-            available_builtin_endpoints_ext,
-        );
-    }
-    if let Some(digital_signature) = dds_participant_data.digital_signature {
-        pl.write_xcdr1_parameter(
-            PID_PARTICIPANT_SECURITY_DIGITAL_SIGNATURE_ALGORITHM_INFO,
-            digital_signature,
-        );
-    }
-    if let Some(key_establishment) = dds_participant_data.key_establishment {
-        pl.write_xcdr1_parameter(
-            PID_PARTICIPANT_SECURITY_KEY_ESTABLISHMENT_ALGORITHM_INFO,
-            key_establishment,
-        );
-    }
-    if let Some(symmetric_cipher) = dds_participant_data.symmetric_cipher {
-        pl.write_xcdr1_parameter(
-            PID_PARTICIPANT_SECURITY_BUILTIN_EP_SYMMETRIC_CIPHER_ALGORITHM_INFO,
-            symmetric_cipher,
-        );
-    }
-
-    if let Some(domain_id) = participant_proxy.domain_id {
-        pl.write_cdr_parameter(PID_DOMAIN_ID, domain_id);
-    }
-    if participant_proxy.domain_tag != DEFAULT_DOMAIN_TAG {
-        pl.write_cdr_parameter(PID_DOMAIN_TAG, participant_proxy.domain_tag);
-    }
-    pl.write_cdr_parameter(PID_PROTOCOL_VERSION, participant_proxy.protocol_version);
-    // guid_prefix is skipped because it is sent as the key
-    pl.write_cdr_parameter(PID_VENDORID, participant_proxy.vendor_id);
-    if participant_proxy.expects_inline_qos {
-        pl.write_cdr_parameter(PID_EXPECTS_INLINE_QOS, participant_proxy.expects_inline_qos);
-    }
-    for value in participant_proxy.metatraffic_unicast_locator_list {
-        pl.write_cdr_parameter(PID_METATRAFFIC_UNICAST_LOCATOR, value);
-    }
-    for value in participant_proxy.metatraffic_multicast_locator_list {
-        pl.write_cdr_parameter(PID_METATRAFFIC_MULTICAST_LOCATOR, value);
-    }
-    for value in participant_proxy.default_unicast_locator_list {
-        pl.write_cdr_parameter(PID_DEFAULT_UNICAST_LOCATOR, value);
-    }
-    for value in participant_proxy.default_multicast_locator_list {
-        pl.write_cdr_parameter(PID_DEFAULT_MULTICAST_LOCATOR, value);
-    }
-
-    pl.write_cdr_parameter(
-        PID_BUILTIN_ENDPOINT_SET,
-        participant_proxy.available_builtin_endpoints,
-    );
-    if participant_proxy.manual_liveliness_count != Count::default() {
-        pl.write_cdr_parameter(
-            PID_PARTICIPANT_MANUAL_LIVELINESS_COUNT,
-            participant_proxy.manual_liveliness_count,
-        );
-    }
-    if participant_proxy.builtin_endpoint_qos != BuiltinEndpointQos::default() {
-        pl.write_cdr_parameter(
-            PID_BUILTIN_ENDPOINT_QOS,
-            participant_proxy.builtin_endpoint_qos,
-        );
-    }
-    pl.write_cdr_parameter(PID_PARTICIPANT_LEASE_DURATION, lease_duration);
 }
 
-fn read_spdp_common_parameters(
-    pl: &ParameterList<'_>,
-) -> CdrResult<(ParticipantBuiltinTopicData, ParticipantProxy, Duration)> {
-    let dds_participant_data = ParticipantBuiltinTopicData {
-        key: pl.get_non_optional_parameter_xdcr(PID_PARTICIPANT_GUID)?,
-        user_data: pl.get_optional_parameter_xdcr(PID_USER_DATA, UserDataQosPolicy::default())?,
-        identity_token: pl.get_optional_parameter_xdcr1(PID_IDENTITY_TOKEN)?,
-        permissions_token: pl.get_optional_parameter_xdcr1(PID_PERMISSIONS_TOKEN)?,
-        protection_info: pl
-            .get_optional_parameter_xdcr1(PID_PARTICIPANT_SECURITY_PROTECTION_INFO)?,
-        available_builtin_endpoints_ext: pl
-            .get_optional_parameter_xdcr1(PID_AVAILABLE_BUILTIN_ENDPOINTS_EXT)?,
-        digital_signature: pl.get_optional_parameter_xdcr1(
-            PID_PARTICIPANT_SECURITY_DIGITAL_SIGNATURE_ALGORITHM_INFO,
-        )?,
-        key_establishment: pl.get_optional_parameter_xdcr1(
-            PID_PARTICIPANT_SECURITY_KEY_ESTABLISHMENT_ALGORITHM_INFO,
-        )?,
-        symmetric_cipher: pl.get_optional_parameter_xdcr1(
-            PID_PARTICIPANT_SECURITY_BUILTIN_EP_SYMMETRIC_CIPHER_ALGORITHM_INFO,
-        )?,
-        property: pl.get_optional_parameter_xdcr1(PID_PROPERTY_LIST)?,
-    };
+impl ParticipantProxy {
+    fn write_parameters(self, pl: &mut ParameterListSerializer<'_>) {
+        if let Some(domain_id) = self.domain_id {
+            pl.write_cdr_parameter(PID_DOMAIN_ID, domain_id);
+        }
+        if self.domain_tag != DEFAULT_DOMAIN_TAG {
+            pl.write_cdr_parameter(PID_DOMAIN_TAG, self.domain_tag);
+        }
+        pl.write_cdr_parameter(PID_PROTOCOL_VERSION, self.protocol_version);
+        // guid_prefix is skipped because it is sent as the key
+        pl.write_cdr_parameter(PID_VENDORID, self.vendor_id);
+        if self.expects_inline_qos {
+            pl.write_cdr_parameter(PID_EXPECTS_INLINE_QOS, self.expects_inline_qos);
+        }
+        for value in self.metatraffic_unicast_locator_list {
+            pl.write_cdr_parameter(PID_METATRAFFIC_UNICAST_LOCATOR, value);
+        }
+        for value in self.metatraffic_multicast_locator_list {
+            pl.write_cdr_parameter(PID_METATRAFFIC_MULTICAST_LOCATOR, value);
+        }
+        for value in self.default_unicast_locator_list {
+            pl.write_cdr_parameter(PID_DEFAULT_UNICAST_LOCATOR, value);
+        }
+        for value in self.default_multicast_locator_list {
+            pl.write_cdr_parameter(PID_DEFAULT_MULTICAST_LOCATOR, value);
+        }
 
-    let participant_proxy = ParticipantProxy {
-        domain_id: pl.get_non_optional_parameter(PID_DOMAIN_ID).ok(),
-        domain_tag: pl.get_optional_parameter(PID_DOMAIN_TAG, String::from(DEFAULT_DOMAIN_TAG))?,
-        protocol_version: pl.get_non_optional_parameter(PID_PROTOCOL_VERSION)?,
-        guid_prefix: Guid::from(dds_participant_data.key.value).prefix(),
-        vendor_id: pl.get_non_optional_parameter(PID_VENDORID)?,
-        expects_inline_qos: pl
-            .get_optional_parameter(PID_EXPECTS_INLINE_QOS, DEFAULT_EXPECTS_INLINE_QOS)?,
-        metatraffic_unicast_locator_list: pl.get_locator_list(PID_METATRAFFIC_UNICAST_LOCATOR)?,
-        metatraffic_multicast_locator_list: pl
-            .get_locator_list(PID_METATRAFFIC_MULTICAST_LOCATOR)?,
-        default_unicast_locator_list: pl.get_locator_list(PID_DEFAULT_UNICAST_LOCATOR)?,
-        default_multicast_locator_list: pl.get_locator_list(PID_DEFAULT_MULTICAST_LOCATOR)?,
-        available_builtin_endpoints: pl.get_non_optional_parameter(PID_BUILTIN_ENDPOINT_SET)?,
-        manual_liveliness_count: pl
-            .get_optional_parameter(PID_PARTICIPANT_MANUAL_LIVELINESS_COUNT, Count::default())?,
-        builtin_endpoint_qos: pl
-            .get_optional_parameter(PID_BUILTIN_ENDPOINT_QOS, BuiltinEndpointQos::default())?,
-    };
-    let lease_duration = pl.get_optional_parameter(
-        PID_PARTICIPANT_LEASE_DURATION,
-        DEFAULT_PARTICIPANT_LEASE_DURATION,
-    )?;
-    Ok((dds_participant_data, participant_proxy, lease_duration))
+        pl.write_cdr_parameter(PID_BUILTIN_ENDPOINT_SET, self.available_builtin_endpoints);
+        if self.manual_liveliness_count != Count::default() {
+            pl.write_cdr_parameter(
+                PID_PARTICIPANT_MANUAL_LIVELINESS_COUNT,
+                self.manual_liveliness_count,
+            );
+        }
+        if self.builtin_endpoint_qos != BuiltinEndpointQos::default() {
+            pl.write_cdr_parameter(PID_BUILTIN_ENDPOINT_QOS, self.builtin_endpoint_qos);
+        }
+    }
+
+    fn read_parameters(pl: &ParameterList<'_>) -> CdrResult<Self> {
+        Ok(Self {
+            domain_id: pl.get_non_optional_parameter(PID_DOMAIN_ID).ok(),
+            domain_tag: pl
+                .get_optional_parameter(PID_DOMAIN_TAG, String::from(DEFAULT_DOMAIN_TAG))?,
+            protocol_version: pl.get_non_optional_parameter(PID_PROTOCOL_VERSION)?,
+            guid_prefix: Guid::from(
+                pl.get_non_optional_parameter_xdcr::<BuiltInTopicKey>(PID_PARTICIPANT_GUID)?
+                    .value,
+            )
+            .prefix(),
+            vendor_id: pl.get_non_optional_parameter(PID_VENDORID)?,
+            expects_inline_qos: pl
+                .get_optional_parameter(PID_EXPECTS_INLINE_QOS, DEFAULT_EXPECTS_INLINE_QOS)?,
+            metatraffic_unicast_locator_list: pl
+                .get_locator_list(PID_METATRAFFIC_UNICAST_LOCATOR)?,
+            metatraffic_multicast_locator_list: pl
+                .get_locator_list(PID_METATRAFFIC_MULTICAST_LOCATOR)?,
+            default_unicast_locator_list: pl.get_locator_list(PID_DEFAULT_UNICAST_LOCATOR)?,
+            default_multicast_locator_list: pl.get_locator_list(PID_DEFAULT_MULTICAST_LOCATOR)?,
+            available_builtin_endpoints: pl.get_non_optional_parameter(PID_BUILTIN_ENDPOINT_SET)?,
+            manual_liveliness_count: pl.get_optional_parameter(
+                PID_PARTICIPANT_MANUAL_LIVELINESS_COUNT,
+                Count::default(),
+            )?,
+            builtin_endpoint_qos: pl
+                .get_optional_parameter(PID_BUILTIN_ENDPOINT_QOS, BuiltinEndpointQos::default())?,
+        })
+    }
 }
 
 impl SpdpDiscoveredParticipantData {
@@ -372,20 +370,21 @@ impl SpdpDiscoveredParticipantData {
         let mut buffer = Vec::new();
         let mut pl = ParameterListSerializer::new(&mut buffer);
         pl.write_header();
-        write_spdp_common_parameters(
-            &mut pl,
-            self.dds_participant_data,
-            self.participant_proxy,
-            self.lease_duration,
-        );
+        self.dds_participant_data.write_parameters(&mut pl);
+        self.participant_proxy.write_parameters(&mut pl);
+        pl.write_cdr_parameter(PID_PARTICIPANT_LEASE_DURATION, self.lease_duration);
         pl.write_sentinel();
         buffer
     }
 
     pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
         let pl = ParameterList::new(bytes)?;
-        let (dds_participant_data, participant_proxy, lease_duration) =
-            read_spdp_common_parameters(&pl)?;
+        let dds_participant_data = ParticipantBuiltinTopicData::read_parameters(&pl)?;
+        let participant_proxy = ParticipantProxy::read_parameters(&pl)?;
+        let lease_duration = pl.get_optional_parameter(
+            PID_PARTICIPANT_LEASE_DURATION,
+            DEFAULT_PARTICIPANT_LEASE_DURATION,
+        )?;
         Ok(SpdpDiscoveredParticipantData {
             dds_participant_data,
             participant_proxy,
@@ -400,22 +399,24 @@ impl SpdpDiscoveredParticipantDataSecure {
         let mut buffer = Vec::new();
         let mut pl = ParameterListSerializer::new(&mut buffer);
         pl.write_header();
-        write_spdp_common_parameters(
-            &mut pl,
-            self.dds_participant_data.parent,
-            self.participant_proxy,
-            self.lease_duration,
-        );
+        self.dds_participant_data.parent.write_parameters(&mut pl);
         if let Some(identity_status_token) = self.dds_participant_data.identity_status_token {
             pl.write_xcdr1_parameter(PID_IDENTITY_STATUS_TOKEN, identity_status_token);
         }
+        self.participant_proxy.write_parameters(&mut pl);
+        pl.write_cdr_parameter(PID_PARTICIPANT_LEASE_DURATION, self.lease_duration);
         pl.write_sentinel();
         buffer
     }
 
     pub fn from_bytes(bytes: &[u8]) -> CdrResult<Self> {
         let pl = ParameterList::new(bytes)?;
-        let (parent, participant_proxy, lease_duration) = read_spdp_common_parameters(&pl)?;
+        let parent = ParticipantBuiltinTopicData::read_parameters(&pl)?;
+        let participant_proxy = ParticipantProxy::read_parameters(&pl)?;
+        let lease_duration = pl.get_optional_parameter(
+            PID_PARTICIPANT_LEASE_DURATION,
+            DEFAULT_PARTICIPANT_LEASE_DURATION,
+        )?;
         let identity_status_token = pl.get_optional_parameter_xdcr1(PID_IDENTITY_STATUS_TOKEN)?;
         Ok(SpdpDiscoveredParticipantDataSecure {
             dds_participant_data: ParticipantBuiltinTopicDataSecure {
