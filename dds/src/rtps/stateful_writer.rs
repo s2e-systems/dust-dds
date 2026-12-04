@@ -26,6 +26,7 @@ use alloc::vec::Vec;
 pub struct RtpsStatefulWriter {
     guid: Guid,
     changes: Vec<CacheChangeWrite>,
+    last_added_sequence_number: SequenceNumber,
     matched_readers: Vec<RtpsReaderProxy>,
     heartbeat_period: Duration,
     data_max_size_serialized: usize,
@@ -36,6 +37,7 @@ impl RtpsStatefulWriter {
         Self {
             guid,
             changes: Vec::new(),
+            last_added_sequence_number: 0,
             matched_readers: Vec::new(),
             heartbeat_period: Duration::from_millis(200),
             data_max_size_serialized,
@@ -51,6 +53,9 @@ impl RtpsStatefulWriter {
     }
 
     pub fn add_change(&mut self, cache_change: CacheChangeWrite) {
+        self.last_added_sequence_number = self
+            .last_added_sequence_number
+            .max(cache_change.sequence_number);
         self.changes.push(cache_change);
     }
 
@@ -92,22 +97,14 @@ impl RtpsStatefulWriter {
 
     pub fn add_matched_reader(&mut self, reader_proxy: ReaderProxy) {
         let first_relevant_sample_seq_num = match reader_proxy.durability_kind {
-            DurabilityKind::Volatile => self
-                .changes
-                .last()
-                .map(|cc| cc.sequence_number + 1)
-                .unwrap_or(1),
+            DurabilityKind::Volatile => self.last_added_sequence_number + 1,
             DurabilityKind::TransientLocal
             | DurabilityKind::Transient
             | DurabilityKind::Persistent => 1,
         };
         let highest_sent_seq_num = match reader_proxy.reliability_kind {
             ReliabilityKind::BestEffort => 0,
-            ReliabilityKind::Reliable => self
-                .changes
-                .last()
-                .map(|cc| cc.sequence_number)
-                .unwrap_or(0),
+            ReliabilityKind::Reliable => self.last_added_sequence_number,
         };
         let rtps_reader_proxy = RtpsReaderProxy::new(
             reader_proxy.remote_reader_guid,
