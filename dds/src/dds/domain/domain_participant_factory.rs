@@ -152,15 +152,17 @@ impl DomainParticipantFactory {
         })
     }
 
-    /// This operation returns the [`DomainParticipantFactory`] singleton initialized with a custom transport.
-    /// The operation is idempotent, returning the existing instance if it has already been initialized.
+    /// This operation initializes and returns the [`DomainParticipantFactory`] singleton with a custom transport.
+    /// Returns [`DdsError::PreconditionNotMet`](crate::infrastructure::error::DdsError::PreconditionNotMet) if the factory singleton has already been initialized.
     #[tracing::instrument(skip(transport))]
-    pub fn get_custom_instance(transport: RtpsUdpTransport) -> &'static Self {
-        PARTICIPANT_FACTORY.get_or_init(|| DomainParticipantFactory {
-            participant_factory_async: DomainParticipantFactoryAsync::get_custom_instance(
-                transport,
-            ),
-        })
+    pub fn get_custom_instance(transport: RtpsUdpTransport) -> DdsResult<&'static Self> {
+        let participant_factory_async =
+            DomainParticipantFactoryAsync::get_custom_instance(transport)?;
+        Ok(
+            PARTICIPANT_FACTORY.get_or_init(|| DomainParticipantFactory {
+                participant_factory_async,
+            }),
+        )
     }
 }
 

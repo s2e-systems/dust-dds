@@ -21,7 +21,7 @@ fn main() {
         .unwrap()
         .set_udp_receive_buffer_size(Some(10000));
 
-    let participant_factory = DomainParticipantFactory::get_custom_instance(transport);
+    let participant_factory = DomainParticipantFactory::get_custom_instance(transport).unwrap();
 
     let domain_id = 0;
     let participant = participant_factory

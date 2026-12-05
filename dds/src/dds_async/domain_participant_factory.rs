@@ -259,29 +259,44 @@ impl DomainParticipantFactoryAsync {
 }
 
 #[cfg(feature = "std")]
+static PARTICIPANT_FACTORY_ASYNC: std::sync::OnceLock<DomainParticipantFactoryAsync> =
+    std::sync::OnceLock::new();
+
+#[cfg(feature = "std")]
 impl DomainParticipantFactoryAsync {
     /// This operation returns the [`DomainParticipantFactoryAsync`] singleton. The operation is idempotent, that is, it can be called multiple
     /// times without side-effects and it will return the same [`DomainParticipantFactoryAsync`] instance.
     #[tracing::instrument]
     pub fn get_instance() -> &'static Self {
-        Self::get_custom_instance(
-            crate::rtps_udp_transport::udp_transport::RtpsUdpTransport::default(),
-        )
+        PARTICIPANT_FACTORY_ASYNC.get_or_init(|| {
+            let runtime = crate::std_runtime::StdRuntime::default();
+            let transport = crate::rtps_udp_transport::udp_transport::RtpsUdpTransport::default();
+            Self::new(runtime, transport)
+        })
     }
 
-    /// This operation returns the [`DomainParticipantFactoryAsync`] singleton initialized with a custom transport.
-    /// The operation is idempotent, returning the existing instance if it has already been initialized.
+    /// This operation initializes and returns the [`DomainParticipantFactoryAsync`] singleton with a custom transport.
+    /// Returns [`DdsError::PreconditionNotMet`](crate::infrastructure::error::DdsError::PreconditionNotMet) if the factory singleton has already been initialized.
     #[tracing::instrument(skip(transport))]
     pub fn get_custom_instance(
         transport: crate::rtps_udp_transport::udp_transport::RtpsUdpTransport,
-    ) -> &'static Self {
-        use std::sync::OnceLock;
-
-        static PARTICIPANT_FACTORY_ASYNC: OnceLock<DomainParticipantFactoryAsync> = OnceLock::new();
-        PARTICIPANT_FACTORY_ASYNC.get_or_init(|| {
-            let runtime = crate::std_runtime::StdRuntime::default();
-            Self::new(runtime, transport)
-        })
+    ) -> DdsResult<&'static Self> {
+        if PARTICIPANT_FACTORY_ASYNC.get().is_some() {
+            return Err(crate::infrastructure::error::DdsError::PreconditionNotMet(
+                "DomainParticipantFactory has already been initialized".into(),
+            ));
+        }
+        let runtime = crate::std_runtime::StdRuntime::default();
+        PARTICIPANT_FACTORY_ASYNC
+            .set(Self::new(runtime, transport))
+            .map_err(|_| {
+                crate::infrastructure::error::DdsError::PreconditionNotMet(
+                    "DomainParticipantFactory has already been initialized".into(),
+                )
+            })?;
+        Ok(PARTICIPANT_FACTORY_ASYNC
+            .get()
+            .expect("PARTICIPANT_FACTORY_ASYNC was just initialized"))
     }
 }
 

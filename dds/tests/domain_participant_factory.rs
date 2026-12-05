@@ -2,6 +2,7 @@ use dust_dds::{
     domain::domain_participant_factory::DomainParticipantFactory,
     infrastructure::{
         configuration::DustDdsConfigurationBuilder,
+        error::DdsError,
         listener::NO_LISTENER,
         qos::{DomainParticipantQos, QosKind},
         qos_policy::UserDataQosPolicy,
@@ -186,4 +187,11 @@ fn participants_with_different_domain_tag_configurations_should_not_discover_eac
         participant_b.get_discovered_participants().unwrap().len(),
         1
     );
+}
+
+#[test]
+fn get_custom_instance_after_initialization_returns_precondition_not_met() {
+    let _factory = DomainParticipantFactory::get_instance();
+    let result = DomainParticipantFactory::get_custom_instance(Default::default());
+    assert!(matches!(result, Err(DdsError::PreconditionNotMet(_))));
 }
