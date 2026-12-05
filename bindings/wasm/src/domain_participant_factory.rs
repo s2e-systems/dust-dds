@@ -1,7 +1,4 @@
-use dust_dds::{
-    infrastructure::{configuration::DustDdsConfiguration, qos::QosKind},
-    security::plugins::types::DdsSecurityPlugins,
-};
+use dust_dds::infrastructure::qos::QosKind;
 use wasm_bindgen::prelude::*;
 
 use crate::{
@@ -21,7 +18,6 @@ pub struct DomainParticipantFactory {
 impl DomainParticipantFactory {
     #[wasm_bindgen(constructor)]
     pub fn new(discovery_url: Option<String>) -> Self {
-        let configuration = DustDdsConfiguration::default();
         let runtime = WasmRuntime;
         let transport = match discovery_url {
             Some(url) => WasmTransport::with_url(url),
@@ -29,10 +25,7 @@ impl DomainParticipantFactory {
         };
         let inner =
             dust_dds::dds_async::domain_participant_factory::DomainParticipantFactoryAsync::new(
-                configuration,
-                runtime,
-                transport,
-                DdsSecurityPlugins::disabled(),
+                runtime, transport,
             );
         Self { inner }
     }

@@ -11,7 +11,6 @@ use dust_dds::{
     dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
     domain::domain_participant_factory::DomainParticipantFactory,
     infrastructure::{
-        configuration::DustDdsConfiguration,
         listener::NO_LISTENER,
         qos::{DataReaderQos, DataWriterQos, QosKind},
         qos_policy::{
@@ -22,7 +21,6 @@ use dust_dds::{
         time::{Duration as DdsDuration, DurationKind},
         type_support::DdsType,
     },
-    security::plugins::types::DdsSecurityPlugins,
     std_runtime::StdRuntime,
     transport::{
         interface::{RtpsParticipant, Transport, Write},
@@ -268,10 +266,8 @@ struct HelloWorldType {
 
 fn create_iceoryx2_participant_factory() -> DomainParticipantFactory {
     let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
-        DustDdsConfiguration::default(),
         StdRuntime::default(),
         Iceoryx2Transport::default(),
-        DdsSecurityPlugins::disabled(),
     )));
     DomainParticipantFactory::new(factory_async)
 }

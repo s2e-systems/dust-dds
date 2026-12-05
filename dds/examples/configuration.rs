@@ -4,8 +4,6 @@ use dust_dds::{
         configuration::DustDdsConfigurationBuilder, listener::NO_LISTENER, qos::QosKind,
         status::NO_STATUS, type_support::DdsType,
     },
-    rtps_udp_transport::RtpsUdpTransport,
-    security::plugins::types::DdsSecurityPlugins,
 };
 
 #[derive(DdsType, Debug)]
@@ -22,14 +20,12 @@ fn main() {
         .build()
         .unwrap();
 
-    let participant_factory = DomainParticipantFactory::get_custom_instance(
-        configuration,
-        RtpsUdpTransport::default(),
-        DdsSecurityPlugins::disabled(),
-    );
+    let participant_factory = DomainParticipantFactory::get_instance();
 
     let participant = participant_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .configuration(configuration)
+        .create()
         .unwrap();
 
     let topic = participant
