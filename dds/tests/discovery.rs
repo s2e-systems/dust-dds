@@ -1409,23 +1409,14 @@ fn separate_async_factories_in_same_process_discover_each_other() {
         domain::domain_participant::DomainParticipant,
         infrastructure::sample_info::{ANY_INSTANCE_STATE, ANY_SAMPLE_STATE, ANY_VIEW_STATE},
         rtps_udp_transport::udp_transport::RtpsUdpTransport,
-        security::plugins::types::DdsSecurityPlugins,
         std_runtime::{StdRuntime, executor::block_on},
     };
 
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
-    let factory_a = DomainParticipantFactoryAsync::new(
-        Default::default(),
-        StdRuntime::default(),
-        RtpsUdpTransport::default(),
-        DdsSecurityPlugins::disabled(),
-    );
-    let factory_b = DomainParticipantFactoryAsync::new(
-        Default::default(),
-        StdRuntime::default(),
-        RtpsUdpTransport::default(),
-        DdsSecurityPlugins::disabled(),
-    );
+    let factory_a =
+        DomainParticipantFactoryAsync::new(StdRuntime::default(), RtpsUdpTransport::default());
+    let factory_b =
+        DomainParticipantFactoryAsync::new(StdRuntime::default(), RtpsUdpTransport::default());
 
     let dp_a_async =
         block_on(factory_a.create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS))

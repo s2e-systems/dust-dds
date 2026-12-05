@@ -548,12 +548,8 @@ async fn main(spawner: Spawner) -> ! {
         spawner: spawner.make_send(),
     };
 
-    let participant_factory = DomainParticipantFactoryAsync::new(
-        DustDdsConfiguration::default(),
-        runtime,
-        EmbeddedTransport::new(stack, addr),
-        DdsSecurityPlugins::disabled(),
-    );
+    let participant_factory =
+        DomainParticipantFactoryAsync::new(runtime, EmbeddedTransport::new(stack, addr));
 
     info!("Created participant factory");
 

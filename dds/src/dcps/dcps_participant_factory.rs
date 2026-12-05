@@ -31,7 +31,7 @@ use crate::{
             },
             type_register::TypeRegister,
         },
-        dcps_mail::{DcpsReply, DeleteParticipantMail, DomainParticipantMail},
+        dcps_mail::{DcpsReply, DomainParticipantMail},
         listeners::domain_participant_listener::DcpsDomainParticipantListener,
         status_mask::StatusMask,
         xtypes_glue::key_and_instance_handle::KeyHolderType,
@@ -80,6 +80,119 @@ use crate::{
 use alloc::{boxed::Box, collections::BTreeSet, string::ToString, sync::Arc, vec::Vec};
 use core::sync::atomic::AtomicBool;
 
+pub(crate) trait SecurityPluginHandler: Send + 'static {
+    fn initialize_participant(
+        &mut self,
+        domain_id: DomainId,
+        domain_participant_qos: &DomainParticipantQos,
+        candidate_participant_guid: Guid,
+    ) -> DdsResult<(Guid, DcpsParticipantSecurityInfo)>;
+}
+
+impl<Auth, Access, Crypto> SecurityPluginHandler for DdsSecurityPlugins<Auth, Access, Crypto>
+where
+    Auth: Authentication,
+    Access: AccessControl,
+    Crypto: Cryptographic,
+{
+    fn initialize_participant(
+        &mut self,
+        domain_id: DomainId,
+        domain_participant_qos: &DomainParticipantQos,
+        candidate_participant_guid: Guid,
+    ) -> DdsResult<(Guid, DcpsParticipantSecurityInfo)> {
+        let ValidateLocalIdentityOut {
+            local_identity_handle,
+            adjusted_participant_guid,
+        } = self
+            .authentication_plugin
+            .validate_local_identity(
+                domain_id,
+                domain_participant_qos,
+                candidate_participant_guid,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let permissions_handle = self
+            .access_control_plugin
+            .validate_local_permissions(
+                &mut self.authentication_plugin,
+                &local_identity_handle,
+                domain_id,
+                domain_participant_qos,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        self.access_control_plugin
+            .check_create_participant(&permissions_handle, domain_id, domain_participant_qos)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let identity_token = self
+            .authentication_plugin
+            .get_identity_token(&local_identity_handle)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let identity_status_token = self
+            .authentication_plugin
+            .get_identity_status_token(&local_identity_handle)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let permissions_token = self
+            .access_control_plugin
+            .get_permissions_token(&permissions_handle)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let permissions_credential_token = self
+            .access_control_plugin
+            .get_permissions_credential_token(&permissions_handle)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        self.authentication_plugin
+            .set_permissions_credential_and_token(
+                &local_identity_handle,
+                permissions_credential_token,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let participant_security_config = self
+            .access_control_plugin
+            .get_participant_security_config(&permissions_handle)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let participant_security_algorithm_info = self
+            .authentication_plugin
+            .set_participant_security_config(&local_identity_handle, &participant_security_config)
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        let RegisterLocalParticipantOut {
+            participant_crypto_handle: _,
+            adjusted_algorithm_info,
+        } = self
+            .cryptographic_plugin
+            .register_local_participant(
+                &mut self.authentication_plugin,
+                &mut self.access_control_plugin,
+                &local_identity_handle,
+                &permissions_handle,
+                domain_participant_qos.property.value.iter(),
+                &participant_security_config,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+        Ok((
+            adjusted_participant_guid,
+            DcpsParticipantSecurityInfo {
+                identity_token,
+                identity_status_token,
+                permissions_token,
+                participant_security_config,
+                participant_security_algorithm_info,
+                adjusted_algorithm_info,
+            },
+        ))
+    }
+}
+
 struct ParticipantRecord {
     handle: InstanceHandle,
     domain_id: DomainId,
@@ -92,24 +205,19 @@ pub struct DcpsParticipantFactory {
     participant_list: Vec<ParticipantRecord>,
     qos: DomainParticipantFactoryQos,
     default_participant_qos: DomainParticipantQos,
-    configuration: DustDdsConfiguration,
 }
 
 impl DcpsParticipantFactory {
-    pub fn new(configuration: DustDdsConfiguration) -> Self {
+    pub fn new() -> Self {
         Self {
             participant_list: Default::default(),
             qos: Default::default(),
             default_participant_qos: Default::default(),
-            configuration,
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn create_participant<
-        Auth,
-        Access,
-        Crypto,
         T: crate::transport::interface::Transport,
         Timer: crate::runtime::Timer + Clone + Send + 'static,
         Clock: crate::runtime::Clock + Clone + Send + 'static,
@@ -120,18 +228,14 @@ impl DcpsParticipantFactory {
         qos: QosKind<DomainParticipantQos>,
         dcps_listener: Option<DcpsDomainParticipantListener>,
         listener_mask: StatusMask,
+        configuration: DustDdsConfiguration,
         transport: &mut T,
         now: Time,
         timer: &Timer,
         clock: &Clock,
         spawner: &Spawner,
-        security_plugins: &mut Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
-    ) -> DdsResult<(InstanceHandle, DcpsSender)>
-    where
-        Auth: Authentication,
-        Access: AccessControl,
-        Crypto: Cryptographic,
-    {
+        mut security_plugins: Option<Box<dyn SecurityPluginHandler>>,
+    ) -> DdsResult<(InstanceHandle, DcpsSender)> {
         let domain_participant_qos = match qos {
             QosKind::Default => self.default_participant_qos.clone(),
             QosKind::Specific(q) => q,
@@ -143,101 +247,13 @@ impl DcpsParticipantFactory {
 
         let candidate_participant_guid = transport_participant.guid();
 
-        let (guid, security_info) = if let Some(security) = security_plugins {
-            let ValidateLocalIdentityOut {
-                local_identity_handle,
-                adjusted_participant_guid,
-            } = security
-                .authentication_plugin
-                .validate_local_identity(
-                    domain_id,
-                    &domain_participant_qos,
-                    candidate_participant_guid,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let permissions_handle = security
-                .access_control_plugin
-                .validate_local_permissions(
-                    &mut security.authentication_plugin,
-                    &local_identity_handle,
-                    domain_id,
-                    &domain_participant_qos,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            security
-                .access_control_plugin
-                .check_create_participant(&permissions_handle, domain_id, &domain_participant_qos)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let identity_token = security
-                .authentication_plugin
-                .get_identity_token(&local_identity_handle)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let identity_status_token = security
-                .authentication_plugin
-                .get_identity_status_token(&local_identity_handle)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let permissions_token = security
-                .access_control_plugin
-                .get_permissions_token(&permissions_handle)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let permissions_credential_token = security
-                .access_control_plugin
-                .get_permissions_credential_token(&permissions_handle)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            security
-                .authentication_plugin
-                .set_permissions_credential_and_token(
-                    &local_identity_handle,
-                    permissions_credential_token,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let participant_security_config = security
-                .access_control_plugin
-                .get_participant_security_config(&permissions_handle)
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let participant_security_algorithm_info = security
-                .authentication_plugin
-                .set_participant_security_config(
-                    &local_identity_handle,
-                    &participant_security_config,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            let RegisterLocalParticipantOut {
-                participant_crypto_handle: _,
-                adjusted_algorithm_info,
-            } = security
-                .cryptographic_plugin
-                .register_local_participant(
-                    &mut security.authentication_plugin,
-                    &mut security.access_control_plugin,
-                    &local_identity_handle,
-                    &permissions_handle,
-                    domain_participant_qos.property.value.iter(),
-                    &participant_security_config,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-            (
-                adjusted_participant_guid,
-                Some(DcpsParticipantSecurityInfo {
-                    identity_token,
-                    identity_status_token,
-                    permissions_token,
-                    participant_security_config,
-                    participant_security_algorithm_info,
-                    adjusted_algorithm_info,
-                }),
-            )
+        let (guid, security_info) = if let Some(security) = security_plugins.as_mut() {
+            let (adjusted_guid, info) = security.initialize_participant(
+                domain_id,
+                &domain_participant_qos,
+                candidate_participant_guid,
+            )?;
+            (adjusted_guid, Some(info))
         } else {
             (candidate_participant_guid, None)
         };
@@ -489,24 +505,23 @@ impl DcpsParticipantFactory {
             subscriber_counter: 0,
             domain_participant,
             dcps_sender: participant_sender.clone(),
-            domain_tag: self.configuration.domain_tag().to_string(),
-            enable_type_information: self.configuration.enable_type_information(),
+            domain_tag: configuration.domain_tag().to_string(),
+            enable_type_information: configuration.enable_type_information(),
             security_info,
         };
 
         if self.qos.entity_factory.autoenable_created_entities {
             dcps_participant.enable_domain_participant(
                 now,
-                self.configuration.domain_tag().to_string(),
+                configuration.domain_tag().to_string(),
                 &mut transport_participant,
             )?;
         }
 
         let run_loop = Arc::new(AtomicBool::new(true));
         let run_loop_clone = run_loop.clone();
-        let participant_announcement_interval =
-            self.configuration.participant_announcement_interval();
-        let domain_tag = self.configuration.domain_tag().to_string();
+        let participant_announcement_interval = configuration.participant_announcement_interval();
+        let domain_tag = configuration.domain_tag().to_string();
         let mut timer_handle = timer.clone();
         let clock_clone = clock.clone();
         let spawner_clone = spawner.clone();
@@ -581,7 +596,18 @@ impl DcpsParticipantFactory {
         Ok((participant_handle, participant_sender))
     }
 
-    pub async fn delete_participant<T: Transport>(
+    pub fn get_participant_sender(
+        &self,
+        participant_handle: &InstanceHandle,
+    ) -> DdsResult<DcpsSender> {
+        self.participant_list
+            .iter()
+            .find(|r| &r.handle == participant_handle)
+            .map(|r| r.sender.clone())
+            .ok_or(DdsError::AlreadyDeleted)
+    }
+
+    pub fn remove_participant<T: Transport>(
         &mut self,
         participant_handle: &InstanceHandle,
         transport: &mut T,
@@ -591,9 +617,6 @@ impl DcpsParticipantFactory {
             .iter()
             .position(|r| &r.handle == participant_handle)
             .ok_or(DdsError::AlreadyDeleted)?;
-
-        let record = &self.participant_list[index];
-        record.sender.execute(DeleteParticipantMail).await?;
 
         let record = self.participant_list.remove(index);
         record

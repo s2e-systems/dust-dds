@@ -48,13 +48,12 @@ fn create_participant_when_validate_local_identity_returns_error_should_fail() {
         cryptographic_plugin: (),
     };
 
-    let participant_factory = DomainParticipantFactory::get_custom_instance(
-        Default::default(),
-        Default::default(),
-        Some(security_plugins),
-    );
+    let participant_factory = DomainParticipantFactory::get_instance();
     assert!(matches!(
-        participant_factory.create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS),
+        participant_factory
+            .participant_builder(domain_id)
+            .security(security_plugins)
+            .create(),
         Err(DdsError::NotAllowedBySecurity)
     ));
 }
@@ -73,13 +72,12 @@ fn create_participant_when_validate_local_permissions_returns_error_should_fail(
         cryptographic_plugin: (),
     };
 
-    let participant_factory = DomainParticipantFactory::get_custom_instance(
-        Default::default(),
-        Default::default(),
-        Some(security_plugins),
-    );
+    let participant_factory = DomainParticipantFactory::get_instance();
     assert!(matches!(
-        participant_factory.create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS),
+        participant_factory
+            .participant_builder(domain_id)
+            .security(security_plugins)
+            .create(),
         Err(DdsError::NotAllowedBySecurity)
     ));
 }
@@ -98,13 +96,12 @@ fn create_participant_when_check_create_participant_returns_error_should_fail() 
         cryptographic_plugin: (),
     };
 
-    let participant_factory = DomainParticipantFactory::get_custom_instance(
-        Default::default(),
-        Default::default(),
-        Some(security_plugins),
-    );
+    let participant_factory = DomainParticipantFactory::get_instance();
     assert!(matches!(
-        participant_factory.create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS),
+        participant_factory
+            .participant_builder(domain_id)
+            .security(security_plugins)
+            .create(),
         Err(DdsError::NotAllowedBySecurity)
     ));
 }
@@ -155,43 +152,41 @@ fn participant_propagates_security_data_on_discovery() {
         },
     };
 
-    let id_token = expected_identity_token.clone();
-    let auth = StubAuthentication {
-        get_identity_token_fn: Some(Box::new(move |_| Ok(id_token.clone()))),
-        ..Default::default()
-    };
+    let make_security_plugins = || {
+        let id_token = expected_identity_token.clone();
+        let auth = StubAuthentication {
+            get_identity_token_fn: Some(Box::new(move |_| Ok(id_token.clone()))),
+            ..Default::default()
+        };
 
-    let perm_token = expected_permissions_token.clone();
-    let sec_config = expected_security_config.clone();
-    let access = StubAccessControl {
-        get_permissions_token_fn: Some(Box::new(move |_| Ok(perm_token.clone()))),
-        get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
-        ..Default::default()
+        let perm_token = expected_permissions_token.clone();
+        let sec_config = expected_security_config.clone();
+        let access = StubAccessControl {
+            get_permissions_token_fn: Some(Box::new(move |_| Ok(perm_token.clone()))),
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+
+        DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: auth,
+            cryptographic_plugin: (),
+        }
     };
 
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
-    let security_plugins = DdsSecurityPlugins {
-        access_control_plugin: access,
-        authentication_plugin: auth,
-        cryptographic_plugin: (),
-    };
-
-    let participant_factory_async = Box::leak(Box::new(
-        dust_dds::dds_async::domain_participant_factory::DomainParticipantFactoryAsync::new(
-            Default::default(),
-            dust_dds::std_runtime::StdRuntime::default(),
-            dust_dds::rtps_udp_transport::udp_transport::RtpsUdpTransport::default(),
-            Some(security_plugins),
-        ),
-    ));
-    let participant_factory = DomainParticipantFactory::new(participant_factory_async);
+    let participant_factory = DomainParticipantFactory::get_instance();
 
     let participant1 = participant_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .security(make_security_plugins())
+        .create()
         .unwrap();
 
     let participant2 = participant_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .security(make_security_plugins())
+        .create()
         .unwrap();
 
     let start = Instant::now();
@@ -249,25 +244,6 @@ fn participant_propagates_security_data_on_discovery() {
     );
 }
 
-fn create_custom_factory<Auth, Access, Crypto>(
-    security: Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
-) -> DomainParticipantFactory
-where
-    Auth: dust_dds::security::plugins::authentication::Authentication,
-    Access: dust_dds::security::plugins::access_control::AccessControl,
-    Crypto: dust_dds::security::plugins::cryptographic::Cryptographic,
-{
-    let participant_factory_async = Box::leak(Box::new(
-        dust_dds::dds_async::domain_participant_factory::DomainParticipantFactoryAsync::new(
-            Default::default(),
-            dust_dds::std_runtime::StdRuntime::default(),
-            dust_dds::rtps_udp_transport::udp_transport::RtpsUdpTransport::default(),
-            security,
-        ),
-    ));
-    DomainParticipantFactory::new(participant_factory_async)
-}
-
 #[test]
 fn when_allow_unauthenticated_false_non_secure_participant_is_rejected() {
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
@@ -301,14 +277,14 @@ fn when_allow_unauthenticated_false_non_secure_participant_is_rejected() {
         authentication_plugin: auth,
         cryptographic_plugin: (),
     };
-    let secure_factory = create_custom_factory(Some(security_plugins));
-    let non_secure_factory = create_custom_factory(None::<DdsSecurityPlugins<(), (), ()>>);
-
-    let secure_participant = secure_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let factory = DomainParticipantFactory::get_instance();
+    let secure_participant = factory
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
         .unwrap();
 
-    let non_secure_participant = non_secure_factory
+    let non_secure_participant = factory
         .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
         .unwrap();
 
@@ -390,11 +366,11 @@ fn when_allow_unauthenticated_false_incompatible_plugins_participant_is_rejected
         })),
         ..Default::default()
     };
-    let factory1 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins1 = DdsSecurityPlugins {
         access_control_plugin: access1,
         authentication_plugin: auth1,
         cryptographic_plugin: (),
-    }));
+    };
 
     // Participant 2: Plugin B (incompatible class_id)
     let sec_config2 = ParticipantSecurityConfig {
@@ -427,18 +403,23 @@ fn when_allow_unauthenticated_false_incompatible_plugins_participant_is_rejected
         })),
         ..Default::default()
     };
-    let factory2 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins2 = DdsSecurityPlugins {
         access_control_plugin: access2,
         authentication_plugin: auth2,
         cryptographic_plugin: (),
-    }));
+    };
 
-    let participant1 = factory1
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let factory = DomainParticipantFactory::get_instance();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(plugins1)
+        .create()
         .unwrap();
 
-    let participant2 = factory2
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(plugins2)
+        .create()
         .unwrap();
 
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -483,11 +464,11 @@ fn when_allow_unauthenticated_false_compatible_participant_is_accepted() {
         })),
         ..Default::default()
     };
-    let factory1 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins1 = DdsSecurityPlugins {
         access_control_plugin: access1,
         authentication_plugin: auth1,
         cryptographic_plugin: (),
-    }));
+    };
 
     // Participant 2 (compatible plugin class_id)
     let sec_config2 = ParticipantSecurityConfig {
@@ -520,18 +501,23 @@ fn when_allow_unauthenticated_false_compatible_participant_is_accepted() {
         })),
         ..Default::default()
     };
-    let factory2 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins2 = DdsSecurityPlugins {
         access_control_plugin: access2,
         authentication_plugin: auth2,
         cryptographic_plugin: (),
-    }));
+    };
 
-    let participant1 = factory1
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let factory = DomainParticipantFactory::get_instance();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(plugins1)
+        .create()
         .unwrap();
 
-    let participant2 = factory2
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(plugins2)
+        .create()
         .unwrap();
 
     let start = Instant::now();
@@ -584,14 +570,14 @@ fn when_allow_unauthenticated_true_non_secure_participant_is_accepted() {
         authentication_plugin: auth,
         cryptographic_plugin: (),
     };
-    let secure_factory = create_custom_factory(Some(security_plugins));
-    let non_secure_factory = create_custom_factory(None::<DdsSecurityPlugins<(), (), ()>>);
-
-    let secure_participant = secure_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let factory = DomainParticipantFactory::get_instance();
+    let secure_participant = factory
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
         .unwrap();
 
-    let non_secure_participant = non_secure_factory
+    let non_secure_participant = factory
         .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
         .unwrap();
 
@@ -666,11 +652,11 @@ fn when_allow_unauthenticated_true_incompatible_plugins_participant_is_accepted(
         })),
         ..Default::default()
     };
-    let factory1 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins1 = DdsSecurityPlugins {
         access_control_plugin: access1,
         authentication_plugin: auth1,
         cryptographic_plugin: (),
-    }));
+    };
 
     let sec_config2 = ParticipantSecurityConfig {
         allow_unauthenticated_participants: true,
@@ -702,18 +688,23 @@ fn when_allow_unauthenticated_true_incompatible_plugins_participant_is_accepted(
         })),
         ..Default::default()
     };
-    let factory2 = create_custom_factory(Some(DdsSecurityPlugins {
+    let plugins2 = DdsSecurityPlugins {
         access_control_plugin: access2,
         authentication_plugin: auth2,
         cryptographic_plugin: (),
-    }));
+    };
 
-    let participant1 = factory1
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let factory = DomainParticipantFactory::get_instance();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(plugins1)
+        .create()
         .unwrap();
 
-    let participant2 = factory2
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(plugins2)
+        .create()
         .unwrap();
 
     let start = Instant::now();
@@ -742,10 +733,12 @@ fn when_security_enabled_dcps_participants_secure_topic_and_endpoints_are_create
         authentication_plugin: StubAuthentication::default(),
         cryptographic_plugin: (),
     };
-    let factory = create_custom_factory(Some(security_plugins));
+    let factory = DomainParticipantFactory::get_instance();
 
     let participant = factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
         .unwrap();
 
     // Verify topic description lookup
@@ -784,7 +777,7 @@ fn when_security_enabled_dcps_participants_secure_topic_and_endpoints_are_create
 fn when_security_disabled_dcps_participants_secure_reader_is_not_created() {
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
 
-    let factory = create_custom_factory(None::<DdsSecurityPlugins<(), (), ()>>);
+    let factory = DomainParticipantFactory::get_instance();
 
     let participant = factory
         .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)

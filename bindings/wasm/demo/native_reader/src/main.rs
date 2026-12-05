@@ -184,12 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::runtime::Handle::current(),
     );
 
-    let factory = DomainParticipantFactoryAsync::new(
-        DustDdsConfiguration::default(),
-        StdRuntime::default(),
-        transport,
-        DdsSecurityPlugins::disabled(),
-    );
+    let factory = DomainParticipantFactoryAsync::new(StdRuntime::default(), transport);
 
     // 3. Create DomainParticipant on domain 0
     let participant = factory

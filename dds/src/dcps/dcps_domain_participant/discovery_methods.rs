@@ -2937,15 +2937,10 @@ impl DcpsDomainParticipant {
         }
 
         let remote_symmetric_cipher = remote.symmetric_cipher.unwrap_or_default();
-        if !local_security
+        local_security
             .adjusted_algorithm_info
             .symmetric_cipher
             .is_compatible_with(&remote_symmetric_cipher)
-        {
-            return false;
-        }
-
-        true
     }
 
     #[tracing::instrument(skip(self, transport_participant))]

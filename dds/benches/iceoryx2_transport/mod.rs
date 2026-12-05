@@ -11,8 +11,6 @@ use std::{
 use dust_dds::{
     dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
     domain::domain_participant_factory::DomainParticipantFactory,
-    infrastructure::configuration::DustDdsConfiguration,
-    security::plugins::types::DdsSecurityPlugins,
     std_runtime::StdRuntime,
     transport::{
         interface::{RtpsParticipant, Transport, Write},
@@ -280,10 +278,8 @@ pub fn create_iceoryx2_participant_factory_with_transport(
     transport: Iceoryx2Transport,
 ) -> DomainParticipantFactory {
     let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
-        DustDdsConfiguration::default(),
         StdRuntime::default(),
         transport,
-        DdsSecurityPlugins::disabled(),
     )));
     DomainParticipantFactory::new(factory_async)
 }

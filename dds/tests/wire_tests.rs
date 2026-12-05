@@ -12,7 +12,6 @@ use dust_dds::{
         submessage_elements::{Data, ParameterList},
         submessages::data::DataSubmessage,
     },
-    security::plugins::types::DdsSecurityPlugins,
     transport::{
         interface::{RtpsParticipant, Transport, Write},
         types::{
@@ -100,14 +99,9 @@ fn detect_stale_participant() {
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
 
     let runtime = dust_dds::std_runtime::StdRuntime::default();
-    let configuration = Default::default();
 
-    let domain_participant_factory = DomainParticipantFactoryAsync::new(
-        configuration,
-        runtime,
-        MockTransport::new(receive_channel.clone()),
-        DdsSecurityPlugins::disabled(),
-    );
+    let domain_participant_factory =
+        DomainParticipantFactoryAsync::new(runtime, MockTransport::new(receive_channel.clone()));
 
     let participant = DomainParticipant::from(
         dust_dds::std_runtime::executor::block_on(domain_participant_factory.create_participant(
@@ -189,14 +183,9 @@ fn xtypes_mismatch_does_not_abort_discovery() {
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
 
     let runtime = dust_dds::std_runtime::StdRuntime::default();
-    let configuration = Default::default();
 
-    let domain_participant_factory = DomainParticipantFactoryAsync::new(
-        configuration,
-        runtime,
-        MockTransport::new(receive_channel.clone()),
-        DdsSecurityPlugins::disabled(),
-    );
+    let domain_participant_factory =
+        DomainParticipantFactoryAsync::new(runtime, MockTransport::new(receive_channel.clone()));
 
     let participant = DomainParticipant::from(
         dust_dds::std_runtime::executor::block_on(domain_participant_factory.create_participant(
@@ -400,10 +389,8 @@ fn stale_participant_lease_expiry_unmatches_reader_and_unblocks_writer() {
     let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
 
     let domain_participant_factory = DomainParticipantFactoryAsync::new(
-        Default::default(),
         dust_dds::std_runtime::StdRuntime::default(),
         MockTransport::new(receive_channel.clone()),
-        DdsSecurityPlugins::disabled(),
     );
 
     let participant = DomainParticipant::from(
