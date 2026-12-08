@@ -11,9 +11,8 @@ use crate::{
             oneshot::{OneshotReceiver, OneshotSender},
             rpc::{Operation, RpcClient},
         },
-        dcps_domain_participant::{
-            data_reader_entity::SampleList, participant_entity::DcpsParticipantSecurityInfo,
-        },
+        dcps_domain_participant::data_reader_entity::SampleList,
+        dcps_participant_factory::DdsSecurity,
         listeners::{
             data_reader_listener::DcpsDataReaderListener,
             data_writer_listener::DcpsDataWriterListener,
@@ -40,18 +39,8 @@ use crate::{
         },
         time::{Duration, Time},
     },
-    transport::types::Guid,
     xtypes::dynamic_type::{DynamicData, DynamicType},
 };
-
-pub type SecurityInitFn = Box<
-    dyn FnOnce(
-            DomainId,
-            &DomainParticipantQos,
-            Guid,
-        ) -> DdsResult<(Guid, DcpsParticipantSecurityInfo)>
-        + Send,
->;
 
 pub enum DomainParticipantFactoryMail {
     CreateParticipant(Box<CreateParticipantMail>),
@@ -77,7 +66,7 @@ pub struct CreateParticipantMail {
     pub dcps_listener: Option<DcpsDomainParticipantListener>,
     pub listener_mask: StatusMask,
     pub configuration: DustDdsConfiguration,
-    pub security_init: Option<SecurityInitFn>,
+    pub security: Option<Box<dyn DdsSecurity>>,
 }
 
 // =========================================================================

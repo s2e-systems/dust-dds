@@ -4,11 +4,8 @@ use super::domain_participant::DomainParticipantAsync;
 use crate::{
     dcps::{
         channels::rpc::{RpcClient, rpc_channel},
-        dcps_mail::{
-            CreateParticipantMail, DomainParticipantFactoryMail, DomainParticipantMail,
-            SecurityInitFn,
-        },
-        dcps_participant_factory::initialize_security_plugins,
+        dcps_mail::{CreateParticipantMail, DomainParticipantFactoryMail, DomainParticipantMail},
+        dcps_participant_factory::DdsSecurity,
         listeners::domain_participant_listener::DcpsDomainParticipantListener,
         status_mask::StatusMask,
     },
@@ -291,11 +288,8 @@ where
 
     /// Create the [`DomainParticipantAsync`] with the configured options.
     pub async fn create(self) -> DdsResult<DomainParticipantAsync> {
-        let security_init: Option<SecurityInitFn> = self.security.map(|mut s| {
-            Box::new(move |domain_id, qos: &DomainParticipantQos, guid| {
-                initialize_security_plugins(&mut s, domain_id, qos, guid)
-            }) as SecurityInitFn
-        });
+        let security: Option<Box<dyn DdsSecurity>> =
+            self.security.map(|s| Box::new(s) as Box<dyn DdsSecurity>);
         let reply = self
             .factory
             .dcps_sender
@@ -306,7 +300,7 @@ where
                     dcps_listener: self.dcps_listener,
                     listener_mask: self.listener_mask,
                     configuration: self.configuration,
-                    security_init,
+                    security,
                 },
             )))
             .await?;

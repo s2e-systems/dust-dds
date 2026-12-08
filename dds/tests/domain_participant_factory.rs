@@ -173,6 +173,10 @@ fn participants_with_different_domain_tag_configurations_should_not_discover_eac
     loop {
         if participant_a1.get_discovered_participants().unwrap().len() == 2
             && participant_a2.get_discovered_participants().unwrap().len() == 2
+            && !participant_b
+                .get_discovered_participants()
+                .unwrap()
+                .is_empty()
         {
             break;
         }

@@ -40,7 +40,7 @@ impl DcpsParticipantFactory {
                     timer,
                     clock,
                     spawner,
-                    p.security_init,
+                    p.security,
                 ))
             }
             DomainParticipantFactoryMail::DeleteParticipant { participant_handle } => {
