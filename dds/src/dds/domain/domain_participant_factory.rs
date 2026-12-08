@@ -12,24 +12,26 @@ use crate::{
         status::StatusKind,
     },
     rtps_udp_transport::udp_transport::RtpsUdpTransport,
+    runtime::DdsRuntime,
     security::plugins::{
         access_control::AccessControl, authentication::Authentication,
         cryptographic::Cryptographic, types::DdsSecurityPlugins,
     },
-    std_runtime::executor::block_on,
+    std_runtime::{StdRuntime, executor::block_on},
+    transport::interface::Transport,
 };
 use tracing::warn;
 
 /// The sole purpose of this class is to allow the creation and destruction of [`DomainParticipant`] objects.
 /// [`DomainParticipantFactory`] itself has no factory. It is a pre-existing singleton object that can be accessed by means of the
 /// [`DomainParticipantFactory::get_instance`] operation.
-pub struct DomainParticipantFactory {
-    participant_factory_async: &'static DomainParticipantFactoryAsync,
+pub struct DomainParticipantFactory<R: DdsRuntime = StdRuntime, T: Transport = RtpsUdpTransport> {
+    participant_factory_async: &'static DomainParticipantFactoryAsync<R, T>,
 }
 
-impl DomainParticipantFactory {
+impl<R: DdsRuntime, T: Transport> DomainParticipantFactory<R, T> {
     /// Construct a new ['DomainParticipantFactory'] from an existing ['DomainParticipantFactoryAsync'] static reference
-    pub fn new(participant_factory_async: &'static DomainParticipantFactoryAsync) -> Self {
+    pub fn new(participant_factory_async: &'static DomainParticipantFactoryAsync<R, T>) -> Self {
         Self {
             participant_factory_async,
         }
@@ -62,7 +64,7 @@ impl DomainParticipantFactory {
     pub fn participant_builder(
         &self,
         domain_id: DomainId,
-    ) -> DomainParticipantBuilder<'_, (), (), ()> {
+    ) -> DomainParticipantBuilder<'_, R, T, (), (), ()> {
         DomainParticipantBuilder {
             builder_async: self
                 .participant_factory_async
@@ -132,7 +134,7 @@ impl DomainParticipantFactory {
     }
 }
 
-impl DomainParticipantFactory {
+impl<R: DdsRuntime, T: Transport> DomainParticipantFactory<R, T> {
     #[doc(hidden)]
     pub fn shutdown(&self) {
         self.participant_factory_async.shutdown();
@@ -142,7 +144,7 @@ impl DomainParticipantFactory {
 static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory> =
     std::sync::OnceLock::new();
 
-impl DomainParticipantFactory {
+impl DomainParticipantFactory<StdRuntime, RtpsUdpTransport> {
     /// This operation returns the [`DomainParticipantFactory`] singleton. The operation is idempotent, that is, it can be called multiple
     /// times without side-effects and it will return the same [`DomainParticipantFactory`] instance.
     #[tracing::instrument]
@@ -167,12 +169,21 @@ impl DomainParticipantFactory {
 }
 
 /// Builder for creating a [`DomainParticipant`] with custom configuration and/or security plugins.
-pub struct DomainParticipantBuilder<'a, Auth = (), Access = (), Crypto = ()> {
-    builder_async: DomainParticipantBuilderAsync<'a, Auth, Access, Crypto>,
+pub struct DomainParticipantBuilder<
+    'a,
+    R: DdsRuntime = StdRuntime,
+    T: Transport = RtpsUdpTransport,
+    Auth = (),
+    Access = (),
+    Crypto = (),
+> {
+    builder_async: DomainParticipantBuilderAsync<'a, R, T, Auth, Access, Crypto>,
 }
 
-impl<'a, Auth, Access, Crypto> DomainParticipantBuilder<'a, Auth, Access, Crypto>
+impl<'a, R, T, Auth, Access, Crypto> DomainParticipantBuilder<'a, R, T, Auth, Access, Crypto>
 where
+    R: DdsRuntime,
+    T: Transport,
     Auth: Authentication,
     Access: AccessControl,
     Crypto: Cryptographic,
@@ -203,7 +214,7 @@ where
     pub fn security<NewAuth, NewAccess, NewCrypto>(
         self,
         security: DdsSecurityPlugins<NewAuth, NewAccess, NewCrypto>,
-    ) -> DomainParticipantBuilder<'a, NewAuth, NewAccess, NewCrypto>
+    ) -> DomainParticipantBuilder<'a, R, T, NewAuth, NewAccess, NewCrypto>
     where
         NewAuth: Authentication,
         NewAccess: AccessControl,

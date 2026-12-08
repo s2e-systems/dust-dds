@@ -270,13 +270,14 @@ impl Transport for Iceoryx2Transport {
     }
 }
 
-pub fn create_iceoryx2_participant_factory() -> DomainParticipantFactory {
+pub fn create_iceoryx2_participant_factory()
+-> DomainParticipantFactory<StdRuntime, Iceoryx2Transport> {
     create_iceoryx2_participant_factory_with_transport(Iceoryx2Transport::default())
 }
 
 pub fn create_iceoryx2_participant_factory_with_transport(
     transport: Iceoryx2Transport,
-) -> DomainParticipantFactory {
+) -> DomainParticipantFactory<StdRuntime, Iceoryx2Transport> {
     let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
         StdRuntime::default(),
         transport,

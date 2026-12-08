@@ -264,7 +264,8 @@ struct HelloWorldType {
     msg: String,
 }
 
-fn create_iceoryx2_participant_factory() -> DomainParticipantFactory {
+fn create_iceoryx2_participant_factory() -> DomainParticipantFactory<StdRuntime, Iceoryx2Transport>
+{
     let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
         StdRuntime::default(),
         Iceoryx2Transport::default(),

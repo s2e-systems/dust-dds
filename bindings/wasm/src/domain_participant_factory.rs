@@ -11,7 +11,10 @@ use crate::{
 
 #[wasm_bindgen]
 pub struct DomainParticipantFactory {
-    inner: dust_dds::dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
+    inner: dust_dds::dds_async::domain_participant_factory::DomainParticipantFactoryAsync<
+        WasmRuntime,
+        WasmTransport,
+    >,
 }
 
 #[wasm_bindgen]

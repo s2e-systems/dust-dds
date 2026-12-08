@@ -63,13 +63,13 @@ pub struct BeginHandshakeReplyOut<H> {
 /// Authentication plugin interface as defined in Section 9.3.2 of the DDS Security specification.
 pub trait Authentication: Send + 'static {
     /// Opaque handle representing internal authentication state as defined in Section 9.3.2.3 of the DDS Security specification.
-    type IdentityHandle;
+    type IdentityHandle: Send + 'static;
 
     /// Opaque handle representing internal handshake state as defined in Section 9.3.2.3 of the DDS Security specification.
-    type HandshakeHandle;
+    type HandshakeHandle: Send + 'static;
 
     /// Opaque handle representing shared secret state as defined in Section 9.3.2.3 of the DDS Security specification.
-    type SharedSecretHandle;
+    type SharedSecretHandle: Send + 'static;
 
     /// Validates the identity of the local `DomainParticipant`.
     ///

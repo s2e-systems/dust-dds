@@ -9,10 +9,9 @@ use crate::{
         channels::{
             notification::NotificationSender,
             oneshot::{OneshotReceiver, OneshotSender},
-            rpc::{Operation, RpcClient},
+            rpc::Operation,
         },
         dcps_domain_participant::data_reader_entity::SampleList,
-        dcps_participant_factory::DdsSecurity,
         listeners::{
             data_reader_listener::DcpsDataReaderListener,
             data_writer_listener::DcpsDataWriterListener,
@@ -24,13 +23,11 @@ use crate::{
         status_mask::StatusMask,
     },
     infrastructure::{
-        configuration::DustDdsConfiguration,
-        domain::DomainId,
         error::DdsResult,
         instance::InstanceHandle,
         qos::{
-            DataReaderQos, DataWriterQos, DomainParticipantFactoryQos, DomainParticipantQos,
-            PublisherQos, QosKind, SubscriberQos, TopicQos,
+            DataReaderQos, DataWriterQos, DomainParticipantQos, PublisherQos, QosKind,
+            SubscriberQos, TopicQos,
         },
         sample_info::{InstanceStateMask, SampleStateMask, ViewStateMask},
         status::{
@@ -41,33 +38,6 @@ use crate::{
     },
     xtypes::dynamic_type::{DynamicData, DynamicType},
 };
-
-pub enum DomainParticipantFactoryMail {
-    CreateParticipant(Box<CreateParticipantMail>),
-    DeleteParticipant {
-        participant_handle: InstanceHandle,
-    },
-    SetDefaultParticipantQos {
-        qos: Box<QosKind<DomainParticipantQos>>,
-    },
-    GetDefaultParticipantQos,
-    SetQos {
-        qos: Box<QosKind<DomainParticipantFactoryQos>>,
-    },
-    GetQos,
-    LookupParticipant {
-        domain_id: DomainId,
-    },
-}
-
-pub struct CreateParticipantMail {
-    pub domain_id: DomainId,
-    pub qos: QosKind<DomainParticipantQos>,
-    pub dcps_listener: Option<DcpsDomainParticipantListener>,
-    pub listener_mask: StatusMask,
-    pub configuration: DustDdsConfiguration,
-    pub security: Option<Box<dyn DdsSecurity>>,
-}
 
 // =========================================================================
 // Standalone Operation Structs
@@ -727,50 +697,6 @@ pub enum DcpsReply {
     StatusMask(DdsResult<StatusMask>),
     TriggerValue(DdsResult<bool>),
     Samples(DdsResult<(DynamicType<'static>, SampleList)>),
-    CreatedParticipant(DdsResult<(InstanceHandle, RpcClient<DomainParticipantMail>)>),
-    FactoryQos(DdsResult<DomainParticipantFactoryQos>),
-    OptionCreatedParticipant(DdsResult<Option<(InstanceHandle, RpcClient<DomainParticipantMail>)>>),
-}
-
-impl DcpsReply {
-    pub(crate) fn expect_ok(self) -> DdsResult<()> {
-        match self {
-            DcpsReply::Ok(r) => r,
-            _ => panic!("expected Ok reply"),
-        }
-    }
-
-    pub(crate) fn expect_created_participant(
-        self,
-    ) -> DdsResult<(InstanceHandle, RpcClient<DomainParticipantMail>)> {
-        match self {
-            DcpsReply::CreatedParticipant(r) => r,
-            _ => panic!("expected CreatedParticipant reply"),
-        }
-    }
-
-    pub(crate) fn expect_option_created_participant(
-        self,
-    ) -> DdsResult<Option<(InstanceHandle, RpcClient<DomainParticipantMail>)>> {
-        match self {
-            DcpsReply::OptionCreatedParticipant(r) => r,
-            _ => panic!("expected OptionCreatedParticipant reply"),
-        }
-    }
-
-    pub(crate) fn expect_participant_qos(self) -> DdsResult<DomainParticipantQos> {
-        match self {
-            DcpsReply::ParticipantQos(r) => r,
-            _ => panic!("expected ParticipantQos reply"),
-        }
-    }
-
-    pub(crate) fn expect_factory_qos(self) -> DdsResult<DomainParticipantFactoryQos> {
-        match self {
-            DcpsReply::FactoryQos(r) => r,
-            _ => panic!("expected FactoryQos reply"),
-        }
-    }
 }
 
 // =========================================================================
