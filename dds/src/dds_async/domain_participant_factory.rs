@@ -1,13 +1,14 @@
-use alloc::boxed::Box;
-use core::{future::Future, pin::Pin};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
+use alloc::{boxed::Box, sync::Arc};
 
 use super::domain_participant::DomainParticipantAsync;
 use crate::{
     dcps::{
-        channels::rpc::RpcClient,
-        dcps_mail::{DeleteParticipantMail, DomainParticipantMail},
-        dcps_participant_factory::{DcpsParticipantFactory, SecurityPluginHandler},
+        channels::rpc::{RpcClient, rpc_channel},
+        dcps_mail::{
+            CreateParticipantMail, DomainParticipantFactoryMail, DomainParticipantMail,
+            SecurityInitFn,
+        },
+        dcps_participant_factory::initialize_security_plugins,
         listeners::domain_participant_listener::DcpsDomainParticipantListener,
         status_mask::StatusMask,
     },
@@ -16,11 +17,10 @@ use crate::{
         configuration::DustDdsConfiguration,
         domain::DomainId,
         error::DdsResult,
-        instance::InstanceHandle,
         qos::{DomainParticipantFactoryQos, DomainParticipantQos, QosKind},
         status::StatusKind,
     },
-    runtime::{Clock, DdsRuntime},
+    runtime::{Clock, DdsRuntime, Spawner, TaskHandle},
     security::plugins::{
         access_control::AccessControl, authentication::Authentication,
         cryptographic::Cryptographic, types::DdsSecurityPlugins,
@@ -31,154 +31,14 @@ use crate::{
 #[doc(hidden)]
 pub type DcpsSender = RpcClient<DomainParticipantMail>;
 
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-trait FactoryBackend: Send + Sync {
-    fn create_participant(
-        &self,
-        domain_id: DomainId,
-        qos: QosKind<DomainParticipantQos>,
-        dcps_listener: Option<DcpsDomainParticipantListener>,
-        listener_mask: StatusMask,
-        configuration: DustDdsConfiguration,
-        security: Option<Box<dyn SecurityPluginHandler>>,
-    ) -> BoxFuture<'_, DdsResult<(InstanceHandle, DcpsSender)>>;
-
-    fn delete_participant(
-        &self,
-        participant_handle: InstanceHandle,
-    ) -> BoxFuture<'_, DdsResult<()>>;
-
-    fn lookup_participant(
-        &self,
-        domain_id: DomainId,
-    ) -> BoxFuture<'_, DdsResult<Option<(InstanceHandle, DcpsSender)>>>;
-
-    fn set_default_participant_qos(
-        &self,
-        qos: QosKind<DomainParticipantQos>,
-    ) -> BoxFuture<'_, DdsResult<()>>;
-
-    fn get_default_participant_qos(&self) -> BoxFuture<'_, DdsResult<DomainParticipantQos>>;
-
-    fn set_qos(&self, qos: QosKind<DomainParticipantFactoryQos>) -> BoxFuture<'_, DdsResult<()>>;
-
-    fn get_qos(&self) -> BoxFuture<'_, DdsResult<DomainParticipantFactoryQos>>;
-}
-
-struct FactoryState<T: Transport> {
-    dcps_factory: DcpsParticipantFactory,
-    transport: T,
-}
-
-struct FactoryBackendImpl<R: DdsRuntime, T: Transport> {
-    state: Mutex<CriticalSectionRawMutex, FactoryState<T>>,
-    clock: R::ClockHandle,
-    timer: R::TimerHandle,
-    spawner: R::SpawnerHandle,
-}
-
-impl<R: DdsRuntime, T: Transport> FactoryBackend for FactoryBackendImpl<R, T> {
-    fn create_participant(
-        &self,
-        domain_id: DomainId,
-        qos: QosKind<DomainParticipantQos>,
-        dcps_listener: Option<DcpsDomainParticipantListener>,
-        listener_mask: StatusMask,
-        configuration: DustDdsConfiguration,
-        security: Option<Box<dyn SecurityPluginHandler>>,
-    ) -> BoxFuture<'_, DdsResult<(InstanceHandle, DcpsSender)>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            let FactoryState {
-                dcps_factory,
-                transport,
-            } = &mut *state;
-            dcps_factory.create_participant(
-                domain_id,
-                qos,
-                dcps_listener,
-                listener_mask,
-                configuration,
-                transport,
-                self.clock.now(),
-                &self.timer,
-                &self.clock,
-                &self.spawner,
-                security,
-            )
-        })
-    }
-
-    fn delete_participant(
-        &self,
-        participant_handle: InstanceHandle,
-    ) -> BoxFuture<'_, DdsResult<()>> {
-        Box::pin(async move {
-            let sender = {
-                let state = self.state.lock().await;
-                state
-                    .dcps_factory
-                    .get_participant_sender(&participant_handle)?
-            };
-            sender.execute(DeleteParticipantMail).await?;
-            let mut state = self.state.lock().await;
-            let FactoryState {
-                dcps_factory,
-                transport,
-            } = &mut *state;
-            dcps_factory.remove_participant(&participant_handle, transport)
-        })
-    }
-
-    fn lookup_participant(
-        &self,
-        domain_id: DomainId,
-    ) -> BoxFuture<'_, DdsResult<Option<(InstanceHandle, DcpsSender)>>> {
-        Box::pin(async move {
-            let state = self.state.lock().await;
-            Ok(state.dcps_factory.lookup_participant(domain_id))
-        })
-    }
-
-    fn set_default_participant_qos(
-        &self,
-        qos: QosKind<DomainParticipantQos>,
-    ) -> BoxFuture<'_, DdsResult<()>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            state.dcps_factory.set_default_participant_qos(qos)
-        })
-    }
-
-    fn get_default_participant_qos(&self) -> BoxFuture<'_, DdsResult<DomainParticipantQos>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            Ok(state.dcps_factory.get_default_participant_qos())
-        })
-    }
-
-    fn set_qos(&self, qos: QosKind<DomainParticipantFactoryQos>) -> BoxFuture<'_, DdsResult<()>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            state.dcps_factory.set_qos(qos)
-        })
-    }
-
-    fn get_qos(&self) -> BoxFuture<'_, DdsResult<DomainParticipantFactoryQos>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            Ok(state.dcps_factory.get_qos())
-        })
-    }
-}
-
 /// Async version of [`DomainParticipantFactory`](crate::domain::domain_participant_factory::DomainParticipantFactory).
 /// Unlike the sync version, the [`DomainParticipantFactoryAsync`] is not a singleton and can be created by means of
 /// a constructor by passing a DDS runtime. This allows the factory
 /// to spin tasks on an existing runtime which can be shared with other things outside Dust DDS.
 pub struct DomainParticipantFactoryAsync {
-    backend: Box<dyn FactoryBackend>,
+    dcps_sender: RpcClient<DomainParticipantFactoryMail>,
+    worker_task: Box<dyn TaskHandle>,
+    run_loop: Arc<core::sync::atomic::AtomicBool>,
 }
 
 impl DomainParticipantFactoryAsync {
@@ -217,7 +77,11 @@ impl DomainParticipantFactoryAsync {
     /// Async version of [`delete_participant`](crate::domain::domain_participant_factory::DomainParticipantFactory::delete_participant).
     pub async fn delete_participant(&self, participant: &DomainParticipantAsync) -> DdsResult<()> {
         let participant_handle = participant.get_instance_handle();
-        self.backend.delete_participant(participant_handle).await
+
+        self.dcps_sender
+            .call(DomainParticipantFactoryMail::DeleteParticipant { participant_handle })
+            .await?
+            .expect_ok()
     }
 
     /// Async version of [`lookup_participant`](crate::domain::domain_participant_factory::DomainParticipantFactory::lookup_participant).
@@ -225,10 +89,12 @@ impl DomainParticipantFactoryAsync {
         &self,
         domain_id: DomainId,
     ) -> DdsResult<Option<DomainParticipantAsync>> {
-        Ok(self
-            .backend
-            .lookup_participant(domain_id)
-            .await?
+        let reply = self
+            .dcps_sender
+            .call(DomainParticipantFactoryMail::LookupParticipant { domain_id })
+            .await?;
+        Ok(reply
+            .expect_option_created_participant()?
             .map(|(handle, participant_sender)| {
                 DomainParticipantAsync::new(participant_sender, domain_id, handle)
             }))
@@ -239,22 +105,34 @@ impl DomainParticipantFactoryAsync {
         &self,
         qos: QosKind<DomainParticipantQos>,
     ) -> DdsResult<()> {
-        self.backend.set_default_participant_qos(qos).await
+        self.dcps_sender
+            .call(DomainParticipantFactoryMail::SetDefaultParticipantQos { qos: Box::new(qos) })
+            .await?
+            .expect_ok()
     }
 
     /// Async version of [`get_default_participant_qos`](crate::domain::domain_participant_factory::DomainParticipantFactory::get_default_participant_qos).
     pub async fn get_default_participant_qos(&self) -> DdsResult<DomainParticipantQos> {
-        self.backend.get_default_participant_qos().await
+        self.dcps_sender
+            .call(DomainParticipantFactoryMail::GetDefaultParticipantQos)
+            .await?
+            .expect_participant_qos()
     }
 
     /// Async version of [`set_qos`](crate::domain::domain_participant_factory::DomainParticipantFactory::set_qos).
     pub async fn set_qos(&self, qos: QosKind<DomainParticipantFactoryQos>) -> DdsResult<()> {
-        self.backend.set_qos(qos).await
+        self.dcps_sender
+            .call(DomainParticipantFactoryMail::SetQos { qos: Box::new(qos) })
+            .await?
+            .expect_ok()
     }
 
     /// Async version of [`get_qos`](crate::domain::domain_participant_factory::DomainParticipantFactory::get_qos).
     pub async fn get_qos(&self) -> DdsResult<DomainParticipantFactoryQos> {
-        self.backend.get_qos().await
+        self.dcps_sender
+            .call(DomainParticipantFactoryMail::GetQos)
+            .await?
+            .expect_factory_qos()
     }
 }
 
@@ -302,26 +180,52 @@ impl DomainParticipantFactoryAsync {
 
 impl DomainParticipantFactoryAsync {
     #[doc(hidden)]
-    pub fn new<R: DdsRuntime, T: Transport>(runtime: R, transport: T) -> Self {
+    pub fn new<R: DdsRuntime, T: Transport>(runtime: R, mut transport: T) -> Self {
         let clock = runtime.clock();
         let timer = runtime.timer();
         let spawner = runtime.spawner();
-        let backend = FactoryBackendImpl::<R, T> {
-            state: Mutex::new(FactoryState {
-                dcps_factory: DcpsParticipantFactory::new(),
-                transport,
-            }),
-            clock,
-            timer,
-            spawner,
-        };
+        let (dcps_sender, rpc_receiver) = rpc_channel();
+        let spawner_handle = spawner.clone();
+
+        let mut domain_participant_factory =
+            crate::dcps::dcps_participant_factory::DcpsParticipantFactory::new();
+        let run_loop = Arc::new(core::sync::atomic::AtomicBool::new(true));
+        let run_loop_clone = run_loop.clone();
+        let clock_clone = clock.clone();
+        let timer_clone = timer.clone();
+        let spawner_clone = spawner.clone();
+        let worker_task = spawner_handle.spawn(async move {
+            let span = tracing::trace_span!("dds_factory_loop");
+            let _enter = span.enter();
+            while run_loop_clone.load(core::sync::atomic::Ordering::Relaxed) {
+                let (user_mail, reply_sender) = rpc_receiver.receive().await;
+                let now = clock_clone.now();
+                let reply = domain_participant_factory
+                    .handle_factory_mail(
+                        user_mail,
+                        now,
+                        &timer_clone,
+                        &clock_clone,
+                        &spawner_clone,
+                        &mut transport,
+                    )
+                    .await;
+                reply_sender.send(reply);
+            }
+        });
         Self {
-            backend: Box::new(backend),
+            dcps_sender,
+            worker_task: Box::new(worker_task),
+            run_loop,
         }
     }
 
     #[doc(hidden)]
-    pub fn shutdown(&self) {}
+    pub fn shutdown(&self) {
+        self.run_loop
+            .store(false, core::sync::atomic::Ordering::Relaxed);
+        self.worker_task.join();
+    }
 }
 
 /// Async builder for creating a [`DomainParticipantAsync`] with custom configuration and/or security plugins.
@@ -387,21 +291,27 @@ where
 
     /// Create the [`DomainParticipantAsync`] with the configured options.
     pub async fn create(self) -> DdsResult<DomainParticipantAsync> {
-        let security: Option<Box<dyn SecurityPluginHandler>> = self
-            .security
-            .map(|s| Box::new(s) as Box<dyn SecurityPluginHandler>);
-        let (participant_handle, participant_sender) = self
+        let security_init: Option<SecurityInitFn> = self.security.map(|mut s| {
+            Box::new(move |domain_id, qos: &DomainParticipantQos, guid| {
+                initialize_security_plugins(&mut s, domain_id, qos, guid)
+            }) as SecurityInitFn
+        });
+        let reply = self
             .factory
-            .backend
-            .create_participant(
-                self.domain_id,
-                self.qos,
-                self.dcps_listener,
-                self.listener_mask,
-                self.configuration,
-                security,
-            )
+            .dcps_sender
+            .call(DomainParticipantFactoryMail::CreateParticipant(Box::new(
+                CreateParticipantMail {
+                    domain_id: self.domain_id,
+                    qos: self.qos,
+                    dcps_listener: self.dcps_listener,
+                    listener_mask: self.listener_mask,
+                    configuration: self.configuration,
+                    security_init,
+                },
+            )))
             .await?;
+
+        let (participant_handle, participant_sender) = reply.expect_created_participant()?;
 
         Ok(DomainParticipantAsync::new(
             participant_sender,
