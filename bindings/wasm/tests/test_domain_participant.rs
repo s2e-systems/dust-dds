@@ -233,10 +233,20 @@ async fn test_discovered_entities() {
         .await
         .expect("Failed to create participant");
 
-    let participants = participant
+    let mut participants = participant
         .get_discovered_participants()
         .await
         .expect("Failed to get discovered participants");
+    for _ in 0..20 {
+        if participants.length() == 1 {
+            break;
+        }
+        dust_dds_wasm::runtime::sleep_ms(50).await;
+        participants = participant
+            .get_discovered_participants()
+            .await
+            .expect("Failed to get discovered participants");
+    }
     assert_eq!(participants.length(), 1);
 
     let topics = participant

@@ -264,13 +264,9 @@ struct HelloWorldType {
     msg: String,
 }
 
-fn create_iceoryx2_participant_factory() -> DomainParticipantFactory<StdRuntime, Iceoryx2Transport>
-{
-    let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
-        StdRuntime::default(),
-        Iceoryx2Transport::default(),
-    )));
-    DomainParticipantFactory::new(factory_async)
+fn create_iceoryx2_participant_factory()
+-> DomainParticipantFactoryAsync<StdRuntime, Iceoryx2Transport> {
+    DomainParticipantFactoryAsync::new(StdRuntime::default(), Iceoryx2Transport::default())
 }
 
 fn main() {
@@ -280,7 +276,8 @@ fn main() {
     println!("Running publisher & subscriber communication over iceoryx2 shared memory...");
 
     let subscriber_thread = std::thread::spawn(move || {
-        let factory = create_iceoryx2_participant_factory();
+        let factory_async = create_iceoryx2_participant_factory();
+        let factory = DomainParticipantFactory::new(&factory_async);
         let participant = factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();
@@ -342,7 +339,8 @@ fn main() {
     });
 
     let publisher_thread = std::thread::spawn(move || {
-        let factory = create_iceoryx2_participant_factory();
+        let factory_async = create_iceoryx2_participant_factory();
+        let factory = DomainParticipantFactory::new(&factory_async);
         let participant = factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();

@@ -25,13 +25,14 @@ use tracing::warn;
 /// The sole purpose of this class is to allow the creation and destruction of [`DomainParticipant`] objects.
 /// [`DomainParticipantFactory`] itself has no factory. It is a pre-existing singleton object that can be accessed by means of the
 /// [`DomainParticipantFactory::get_instance`] operation.
-pub struct DomainParticipantFactory<R: DdsRuntime = StdRuntime, T: Transport = RtpsUdpTransport> {
-    participant_factory_async: &'static DomainParticipantFactoryAsync<R, T>,
+pub struct DomainParticipantFactory<'a, R: DdsRuntime = StdRuntime, T: Transport = RtpsUdpTransport>
+{
+    participant_factory_async: &'a DomainParticipantFactoryAsync<R, T>,
 }
 
-impl<R: DdsRuntime, T: Transport> DomainParticipantFactory<R, T> {
-    /// Construct a new ['DomainParticipantFactory'] from an existing ['DomainParticipantFactoryAsync'] static reference
-    pub fn new(participant_factory_async: &'static DomainParticipantFactoryAsync<R, T>) -> Self {
+impl<'a, R: DdsRuntime, T: Transport> DomainParticipantFactory<'a, R, T> {
+    /// Construct a new [`DomainParticipantFactory`] from a [`DomainParticipantFactoryAsync`] reference.
+    pub fn new(participant_factory_async: &'a DomainParticipantFactoryAsync<R, T>) -> Self {
         Self {
             participant_factory_async,
         }
@@ -134,17 +135,17 @@ impl<R: DdsRuntime, T: Transport> DomainParticipantFactory<R, T> {
     }
 }
 
-impl<R: DdsRuntime, T: Transport> DomainParticipantFactory<R, T> {
+impl<'a, R: DdsRuntime, T: Transport> DomainParticipantFactory<'a, R, T> {
     #[doc(hidden)]
     pub fn shutdown(&self) {
         self.participant_factory_async.shutdown();
     }
 }
 
-static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory> =
+static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory<'static>> =
     std::sync::OnceLock::new();
 
-impl DomainParticipantFactory<StdRuntime, RtpsUdpTransport> {
+impl DomainParticipantFactory<'static, StdRuntime, RtpsUdpTransport> {
     /// This operation returns the [`DomainParticipantFactory`] singleton. The operation is idempotent, that is, it can be called multiple
     /// times without side-effects and it will return the same [`DomainParticipantFactory`] instance.
     #[tracing::instrument]
