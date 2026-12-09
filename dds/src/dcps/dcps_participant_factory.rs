@@ -676,3 +676,175 @@ fn sedp_data_writer_qos() -> DataWriterQos {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::{
+        interface::Write,
+        types::{ENTITYID_PARTICIPANT, LOCATOR_INVALID, Locator},
+    };
+
+    #[derive(Default)]
+    struct AnnouncementTransport {
+        sent_messages: usize,
+    }
+
+    impl RtpsParticipant for AnnouncementTransport {
+        type Writer<'a> = &'a mut Self;
+
+        fn guid(&self) -> Guid {
+            Guid::new([1; 12], ENTITYID_PARTICIPANT)
+        }
+
+        fn default_unicast_locator_list(&self) -> &[Locator] {
+            &[]
+        }
+
+        fn metatraffic_unicast_locator_list(&self) -> &[Locator] {
+            &[]
+        }
+
+        fn metatraffic_multicast_locator_list(&self) -> &[Locator] {
+            &[LOCATOR_INVALID]
+        }
+
+        fn default_multicast_locator_list(&self) -> &[Locator] {
+            &[]
+        }
+
+        fn fragment_size(&self) -> usize {
+            1344
+        }
+
+        fn writer<'a>(&'a mut self, _: &'a [Locator]) -> Self::Writer<'a> {
+            self
+        }
+
+        async fn read(&mut self) -> &[u8] {
+            core::future::pending().await
+        }
+    }
+
+    impl Write for &mut AnnouncementTransport {
+        fn write(&mut self, _: &[u8]) {}
+
+        fn flush(&mut self) {
+            self.sent_messages += 1;
+        }
+    }
+
+    #[test]
+    fn spdp_announcements_keep_only_the_latest_sample() {
+        let mut transport = AnnouncementTransport::default();
+        let mut participant = spdp_participant(&transport);
+        let participant_handle = participant.domain_participant.instance_handle;
+
+        for sequence_number in 1..=3 {
+            participant.announce_participant(
+                Time::new(sequence_number, 0),
+                Default::default(),
+                &mut transport,
+            );
+
+            let writer = &participant
+                .domain_participant
+                .builtin_publisher
+                .dcps_participant_writer;
+            let expected_sequence_number = i64::from(sequence_number);
+            let [instance] = writer.registered_instance_info.as_slice() else {
+                panic!("expected one registered SPDP instance");
+            };
+            assert_eq!(instance.instance_handle, participant_handle);
+            assert_eq!(instance.samples, [expected_sequence_number]);
+
+            let [change] = writer.transport_writer.changes() else {
+                panic!("expected one SPDP cache change");
+            };
+            assert_eq!(change.sequence_number, expected_sequence_number);
+            assert_eq!(transport.sent_messages, sequence_number as usize);
+        }
+    }
+
+    fn spdp_participant(transport: &AnnouncementTransport) -> DcpsDomainParticipant {
+        let guid = transport.guid();
+        let handle = InstanceHandle::new(guid.into());
+        let writer_guid = Guid::new(guid.prefix(), ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER);
+        let mut spdp_writer = RtpsStatelessWriter::new(writer_guid);
+        spdp_writer.reader_locator_add(transport.metatraffic_multicast_locator_list()[0]);
+        let unused_writer = || {
+            DataWriterEntity::new(
+                InstanceHandle::default(),
+                RtpsStatefulWriter::new(guid, transport.fragment_size()),
+                Arc::from(""),
+                DataWriterQos::default(),
+                KeyHolderType::default(),
+            )
+        };
+        let mut builtin_publisher = BuiltinPublisher {
+            dcps_participant_writer: DataWriterEntity::new(
+                InstanceHandle::new(writer_guid.into()),
+                spdp_writer,
+                Arc::from(DCPS_PARTICIPANT),
+                spdp_writer_qos(),
+                KeyHolderType::new(&ParticipantBuiltinTopicData::TYPE),
+            ),
+            dcps_topics_writer: unused_writer(),
+            dcps_publications_writer: unused_writer(),
+            dcps_subscriptions_writer: unused_writer(),
+            participant_message_writer: unused_writer(),
+            type_lookup_request_writer: unused_writer(),
+            type_lookup_reply_writer: unused_writer(),
+            dcps_participant_secure_writer: None,
+            dcps_publications_secure_writer: None,
+            dcps_subscriptions_secure_writer: None,
+            participant_message_secure_writer: None,
+            participant_stateless_message_writer: None,
+            participant_volatile_message_secure_writer: None,
+            type_lookup_request_secure_writer: None,
+            type_lookup_reply_secure_writer: None,
+            enabled: false,
+        };
+        builtin_publisher.enable();
+        let (dcps_sender, _) = rpc_channel();
+        DcpsDomainParticipant {
+            reader_counter: 0,
+            writer_counter: 0,
+            publisher_counter: 0,
+            subscriber_counter: 0,
+            domain_participant: DomainParticipantEntity {
+                domain_id: 0,
+                topic_counter: 0,
+                instance_handle: handle,
+                qos: Default::default(),
+                builtin_subscriber: BuiltinSubscriber::new(guid.prefix(), false),
+                builtin_publisher,
+                user_defined_subscriber_list: Vec::new(),
+                default_subscriber_qos: Default::default(),
+                user_defined_publisher_list: Vec::new(),
+                default_publisher_qos: Default::default(),
+                locally_created_topic_list: Vec::new(),
+                content_filtered_topic_list: Vec::new(),
+                type_register: TypeRegister::new(),
+                default_topic_qos: Default::default(),
+                discovered_participant_list: Vec::new(),
+                discovered_topic_list: Vec::new(),
+                discovered_reader_list: Vec::new(),
+                discovered_writer_list: Vec::new(),
+                enabled: true,
+                ignored_participants: BTreeSet::new(),
+                ignored_publications: BTreeSet::new(),
+                ignored_subscriptions: BTreeSet::new(),
+                _ignored_topic_list: BTreeSet::new(),
+                listener_sender: None,
+                listener_mask: StatusMask::default(),
+                find_topic_sender_list: Vec::new(),
+                last_announcement_timestamp: None,
+            },
+            dcps_sender,
+            domain_tag: Default::default(),
+            enable_type_information: false,
+            security_info: None,
+        }
+    }
+}
