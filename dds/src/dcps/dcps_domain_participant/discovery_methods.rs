@@ -61,11 +61,11 @@ use crate::{
         qos_policy::{
             DATA_REPRESENTATION_QOS_POLICY_ID, DEADLINE_QOS_POLICY_ID,
             DESTINATIONORDER_QOS_POLICY_ID, DURABILITY_QOS_POLICY_ID, DurabilityQosPolicyKind,
-            LATENCYBUDGET_QOS_POLICY_ID, LIVELINESS_QOS_POLICY_ID, OWNERSHIP_QOS_POLICY_ID,
-            PRESENTATION_QOS_POLICY_ID, PartitionQosPolicy, PresentationQosPolicy, QosPolicyId,
-            RELIABILITY_QOS_POLICY_ID, ReliabilityQosPolicyKind,
-            TypeConsistencyEnforcementQosPolicy, XCDR_DATA_REPRESENTATION,
-            XCDR2_DATA_REPRESENTATION,
+            HistoryQosPolicyKind, LATENCYBUDGET_QOS_POLICY_ID, LIVELINESS_QOS_POLICY_ID,
+            OWNERSHIP_QOS_POLICY_ID, PRESENTATION_QOS_POLICY_ID, PartitionQosPolicy,
+            PresentationQosPolicy, QosPolicyId, RELIABILITY_QOS_POLICY_ID,
+            ReliabilityQosPolicyKind, TypeConsistencyEnforcementQosPolicy,
+            XCDR_DATA_REPRESENTATION, XCDR2_DATA_REPRESENTATION,
         },
         status::{
             InconsistentTopicStatus, OfferedDeadlineMissedStatus, OfferedIncompatibleQosStatus,
@@ -199,15 +199,33 @@ impl DcpsDomainParticipant {
                 let serialized_data = spdp_discovered_participant_data.into_bytes();
                 let sample_timestamp = timestamp;
                 let now = timestamp;
-                w.write_w_timestamp(
-                    sample_instance_handle,
-                    serialized_data,
-                    sample_timestamp,
-                    now,
-                    None,
-                    None,
-                )
-                .ok();
+
+                let write_result = w
+                    .write_w_timestamp(
+                        sample_instance_handle,
+                        serialized_data,
+                        sample_timestamp,
+                        now,
+                        None,
+                        None,
+                    )
+                    .ok();
+
+                // Apply KEEP_LAST
+                if let (Some(()), HistoryQosPolicyKind::KeepLast(depth)) =
+                    (write_result, w.qos.history.kind)
+                {
+                    if let Some(instance) = w
+                        .registered_instance_info
+                        .iter_mut()
+                        .find(|x| x.instance_handle == sample_instance_handle)
+                    {
+                        let excess = instance.samples.len().saturating_sub(depth as usize);
+                        for sequence_number in instance.samples.drain(..excess) {
+                            w.transport_writer.remove_change(sequence_number);
+                        }
+                    }
+                }
             }
             self.domain_participant
                 .builtin_publisher
