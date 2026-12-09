@@ -488,11 +488,14 @@ pub fn expand_type_support(input: &DeriveInput) -> Result<TokenStream> {
                             ).ok()?},
                         };
 
-                        variant_sample_seq.push(if variant_attributes.is_default {
-                            quote! {_ => #variant_sample}
-                        } else {
-                            quote! {#first_discriminator => #variant_sample}
-                        });
+                        variant_sample_seq.push((
+                            variant_attributes.is_default,
+                            if variant_attributes.is_default {
+                                quote! {_ => #variant_sample}
+                            } else {
+                                quote! {#(#case_list)|* => #variant_sample}
+                            },
+                        ));
                         variant_dynamic_sample_seq
                             .push(quote! {Self::#variant_ident {#variant_field_name} => {
                                 data.set_value(0, <#discriminator_type as ::dust_dds::xtypes::data_storage::DataStorageMapping>::into_storage(#first_discriminator));
@@ -526,11 +529,14 @@ pub fn expand_type_support(input: &DeriveInput) -> Result<TokenStream> {
                             ).ok()?),
                         };
 
-                        variant_sample_seq.push(if variant_attributes.is_default {
-                            quote! {_ => #variant_sample}
-                        } else {
-                            quote! {#first_discriminator => #variant_sample}
-                        });
+                        variant_sample_seq.push((
+                            variant_attributes.is_default,
+                            if variant_attributes.is_default {
+                                quote! {_ => #variant_sample}
+                            } else {
+                                quote! {#(#case_list)|* => #variant_sample}
+                            },
+                        ));
                         variant_dynamic_sample_seq
                             .push(quote! {Self::#variant_ident (a) => {
                                 data.set_value(0, <#discriminator_type as ::dust_dds::xtypes::data_storage::DataStorageMapping>::into_storage(#first_discriminator));
@@ -574,11 +580,14 @@ pub fn expand_type_support(input: &DeriveInput) -> Result<TokenStream> {
                             Self::#variant_ident,
                         };
 
-                        variant_sample_seq.push(if variant_attributes.is_default {
-                            quote! {_ => #variant_sample}
-                        } else {
-                            quote! {#first_discriminator => #variant_sample}
-                        });
+                        variant_sample_seq.push((
+                            variant_attributes.is_default,
+                            if variant_attributes.is_default {
+                                quote! {_ => #variant_sample}
+                            } else {
+                                quote! {#(#case_list)|* => #variant_sample}
+                            },
+                        ));
                         variant_dynamic_sample_seq.push(quote! {Self::#variant_ident => {
                             data.set_value(0, <#discriminator_type as ::dust_dds::xtypes::data_storage::DataStorageMapping>::into_storage(#first_discriminator));
                         },});
@@ -592,6 +601,9 @@ pub fn expand_type_support(input: &DeriveInput) -> Result<TokenStream> {
                 }
             }
 
+            variant_sample_seq.sort_by_key(|(is_default, _)| *is_default);
+            let mut variant_sample_seq: Vec<_> =
+                variant_sample_seq.into_iter().map(|(_, arm)| arm).collect();
             if !has_default {
                 variant_sample_seq.push(quote! {_ => return None,});
             }
