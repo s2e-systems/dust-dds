@@ -1,6 +1,8 @@
 use dust_dds::{
     domain::domain_participant_factory::DomainParticipantFactory,
     infrastructure::{
+        configuration::DustDdsConfigurationBuilder,
+        error::DdsError,
         listener::NO_LISTENER,
         qos::{DomainParticipantQos, QosKind},
         qos_policy::UserDataQosPolicy,
@@ -135,4 +137,65 @@ fn allowed_to_delete_participant_after_delete_contained_entities() {
             .delete_participant(&participant)
             .is_ok()
     );
+}
+
+#[test]
+fn participants_with_different_domain_tag_configurations_should_not_discover_each_other() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let config_a = DustDdsConfigurationBuilder::new()
+        .domain_tag("tag_a".to_string())
+        .build()
+        .unwrap();
+    let config_b = DustDdsConfigurationBuilder::new()
+        .domain_tag("tag_b".to_string())
+        .build()
+        .unwrap();
+
+    let participant_a1 = factory
+        .participant_builder(domain_id)
+        .configuration(config_a.clone())
+        .create()
+        .unwrap();
+    let participant_a2 = factory
+        .participant_builder(domain_id)
+        .configuration(config_a)
+        .create()
+        .unwrap();
+    let participant_b = factory
+        .participant_builder(domain_id)
+        .configuration(config_b)
+        .create()
+        .unwrap();
+
+    let start = std::time::Instant::now();
+    loop {
+        if participant_a1.get_discovered_participants().unwrap().len() == 2
+            && participant_a2.get_discovered_participants().unwrap().len() == 2
+            && !participant_b
+                .get_discovered_participants()
+                .unwrap()
+                .is_empty()
+        {
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "Participants with matching domain_tag did not discover each other"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert_eq!(
+        participant_b.get_discovered_participants().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn get_custom_instance_after_initialization_returns_precondition_not_met() {
+    let _factory = DomainParticipantFactory::get_instance();
+    let result = DomainParticipantFactory::get_custom_instance(Default::default());
+    assert!(matches!(result, Err(DdsError::PreconditionNotMet(_))));
 }

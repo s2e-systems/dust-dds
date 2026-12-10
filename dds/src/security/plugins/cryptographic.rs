@@ -48,13 +48,13 @@ impl Cryptographic for () {}
 /// CryptoKeyFactory plugin interface as defined in Section 9.5.2 of the DDS Security specification.
 pub trait CryptoKeyFactory: Send + 'static {
     /// Opaque handle representing internal cryptographic participant state.
-    type ParticipantCryptoHandle;
+    type ParticipantCryptoHandle: Send + 'static;
 
     /// Opaque handle representing internal cryptographic DataWriter state.
-    type DatawriterCryptoHandle;
+    type DatawriterCryptoHandle: Send + 'static;
 
     /// Opaque handle representing internal cryptographic DataReader state.
-    type DatareaderCryptoHandle;
+    type DatareaderCryptoHandle: Send + 'static;
 
     /// Registers a local `DomainParticipant` with the Cryptographic Plugin.
     ///
@@ -406,13 +406,13 @@ impl CryptoKeyFactory for () {
 /// CryptoKeyExchange plugin interface as defined in Section 9.5.3 of the DDS Security specification.
 pub trait CryptoKeyExchange: Send + 'static {
     /// Opaque handle representing internal cryptographic participant state.
-    type ParticipantCryptoHandle;
+    type ParticipantCryptoHandle: Send + 'static;
 
     /// Opaque handle representing internal cryptographic DataWriter state.
-    type DatawriterCryptoHandle;
+    type DatawriterCryptoHandle: Send + 'static;
 
     /// Opaque handle representing internal cryptographic DataReader state.
-    type DatareaderCryptoHandle;
+    type DatareaderCryptoHandle: Send + 'static;
 
     /// Creates a sequence of [`ParticipantCryptoTokenSeq`] tokens containing the information needed to
     /// correctly interpret ciphertext encoded using the `local_participant_crypto`.

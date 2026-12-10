@@ -13,7 +13,7 @@ use dust_dds::infrastructure::qos::QosKind;
 
 /// cbindgen:opaque
 pub struct DomainParticipantFactory(
-    pub(crate) &'static dust_dds::domain::domain_participant_factory::DomainParticipantFactory,
+    pub &'static dust_dds::domain::domain_participant_factory::DomainParticipantFactory<'static>,
 );
 
 /// Returns the DomainParticipantFactory singleton instance.

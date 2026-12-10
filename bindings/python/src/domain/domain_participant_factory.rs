@@ -14,7 +14,7 @@ use super::{
 #[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct DomainParticipantFactory(
-    &'static dust_dds::domain::domain_participant_factory::DomainParticipantFactory,
+    &'static dust_dds::domain::domain_participant_factory::DomainParticipantFactory<'static>,
 );
 
 #[pymethods]

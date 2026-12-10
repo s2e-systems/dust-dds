@@ -11,7 +11,6 @@ use dust_dds::{
     dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
     domain::domain_participant_factory::DomainParticipantFactory,
     infrastructure::{
-        configuration::DustDdsConfiguration,
         listener::NO_LISTENER,
         qos::{DataReaderQos, DataWriterQos, QosKind},
         qos_policy::{
@@ -22,7 +21,6 @@ use dust_dds::{
         time::{Duration as DdsDuration, DurationKind},
         type_support::DdsType,
     },
-    security::plugins::types::DdsSecurityPlugins,
     std_runtime::StdRuntime,
     transport::{
         interface::{RtpsParticipant, Transport, Write},
@@ -266,14 +264,9 @@ struct HelloWorldType {
     msg: String,
 }
 
-fn create_iceoryx2_participant_factory() -> DomainParticipantFactory {
-    let factory_async = Box::leak(Box::new(DomainParticipantFactoryAsync::new(
-        DustDdsConfiguration::default(),
-        StdRuntime::default(),
-        Iceoryx2Transport::default(),
-        DdsSecurityPlugins::disabled(),
-    )));
-    DomainParticipantFactory::new(factory_async)
+fn create_iceoryx2_participant_factory()
+-> DomainParticipantFactoryAsync<StdRuntime, Iceoryx2Transport> {
+    DomainParticipantFactoryAsync::new(StdRuntime::default(), Iceoryx2Transport::default())
 }
 
 fn main() {
@@ -283,7 +276,8 @@ fn main() {
     println!("Running publisher & subscriber communication over iceoryx2 shared memory...");
 
     let subscriber_thread = std::thread::spawn(move || {
-        let factory = create_iceoryx2_participant_factory();
+        let factory_async = create_iceoryx2_participant_factory();
+        let factory = DomainParticipantFactory::new(&factory_async);
         let participant = factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();
@@ -345,7 +339,8 @@ fn main() {
     });
 
     let publisher_thread = std::thread::spawn(move || {
-        let factory = create_iceoryx2_participant_factory();
+        let factory_async = create_iceoryx2_participant_factory();
+        let factory = DomainParticipantFactory::new(&factory_async);
         let participant = factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();

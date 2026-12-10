@@ -3,8 +3,8 @@ use alloc::string::{String, ToString};
 use core::time::Duration;
 
 #[derive(Clone, PartialEq, Eq)]
-/// This struct specifies the high-level configuration for the DustDDS library. The configuration can be set for use by the
-/// [`DomainParticipantFactory::set_configuration`](dust_dds::domain::domain_participant_factory::DomainParticipantFactory::set_configuration) method.
+/// This struct specifies the high-level configuration for a `DomainParticipant`. The configuration can be passed on participant creation via
+/// [`DomainParticipantBuilderAsync::configuration`](crate::dds_async::domain_participant_factory::DomainParticipantBuilderAsync::configuration).
 pub struct DustDdsConfiguration {
     domain_tag: String,
     participant_announcement_interval: Duration,
