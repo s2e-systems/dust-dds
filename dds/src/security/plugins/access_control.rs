@@ -29,7 +29,7 @@ pub struct CheckRemoteDataReaderOut {
 /// AccessControl plugin interface as defined in Section 9.4.2 of the DDS Security specification.
 pub trait AccessControl: Send + 'static {
     /// Opaque handle representing internal permissions state as defined in Section 9.4.2.3 of the DDS Security specification.
-    type PermissionsHandle;
+    type PermissionsHandle: Send + 'static;
 
     /// Validates the permissions of the local `DomainParticipant`.
     ///

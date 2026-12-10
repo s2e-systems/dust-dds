@@ -3,78 +3,12 @@ use alloc::boxed::Box;
 use crate::{
     dcps::{
         dcps_domain_participant::participant_entity::DcpsDomainParticipant,
-        dcps_mail::{DcpsReply, DomainParticipantFactoryMail, DomainParticipantMail},
-        dcps_participant_factory::DcpsParticipantFactory,
+        dcps_mail::{DcpsReply, DomainParticipantMail},
     },
     infrastructure::{error::DdsError, time::Time},
     runtime::Spawner,
-    security::plugins::{
-        access_control::AccessControl, authentication::Authentication,
-        cryptographic::Cryptographic, types::DdsSecurityPlugins,
-    },
     transport::interface::RtpsParticipant,
 };
-
-impl DcpsParticipantFactory {
-    #[allow(clippy::too_many_arguments)]
-    pub async fn handle_factory_mail<
-        Auth,
-        Access,
-        Crypto,
-        T: crate::transport::interface::Transport,
-        Timer: crate::runtime::Timer + Clone + Send + 'static,
-        Clock: crate::runtime::Clock + Clone + Send + 'static,
-        Spawner: crate::runtime::Spawner + Clone + Send + 'static,
-    >(
-        &mut self,
-        message: DomainParticipantFactoryMail,
-        now: Time,
-        timer: &Timer,
-        clock: &Clock,
-        spawner: &Spawner,
-        security: &mut Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
-        transport: &mut T,
-    ) -> DcpsReply
-    where
-        Auth: Authentication,
-        Access: AccessControl,
-        Crypto: Cryptographic,
-    {
-        match message {
-            DomainParticipantFactoryMail::CreateParticipant(p) => {
-                DcpsReply::CreatedParticipant(self.create_participant(
-                    p.domain_id,
-                    p.qos,
-                    p.dcps_listener,
-                    p.listener_mask,
-                    transport,
-                    now,
-                    timer,
-                    clock,
-                    spawner,
-                    security,
-                ))
-            }
-            DomainParticipantFactoryMail::DeleteParticipant { participant_handle } => {
-                DcpsReply::Ok(
-                    self.delete_participant(&participant_handle, transport)
-                        .await,
-                )
-            }
-            DomainParticipantFactoryMail::SetDefaultParticipantQos { qos } => {
-                DcpsReply::Ok(self.set_default_participant_qos(*qos))
-            }
-            DomainParticipantFactoryMail::GetDefaultParticipantQos => {
-                DcpsReply::ParticipantQos(Ok(self.get_default_participant_qos()))
-            }
-            DomainParticipantFactoryMail::SetQos { qos } => DcpsReply::Ok(self.set_qos(*qos)),
-            DomainParticipantFactoryMail::GetQos => DcpsReply::FactoryQos(Ok(self.get_qos())),
-            DomainParticipantFactoryMail::LookupParticipant { domain_id } => {
-                DcpsReply::OptionCreatedParticipant(Ok(self.lookup_participant(domain_id)))
-            }
-        }
-    }
-}
 
 impl DcpsDomainParticipant {
     pub fn handle(

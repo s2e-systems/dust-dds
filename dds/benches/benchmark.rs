@@ -111,7 +111,8 @@ fn best_effort_write_and_receive(c: &mut Criterion) {
     // Iceoryx2
     {
         let domain_id = 212;
-        let participant_factory = create_iceoryx2_participant_factory();
+        let participant_factory_async = create_iceoryx2_participant_factory();
+        let participant_factory = DomainParticipantFactory::new(&participant_factory_async);
         let participant = participant_factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();
@@ -280,7 +281,9 @@ fn best_effort_write_and_receive_frag(c: &mut Criterion) {
         let domain_id = 213;
         let mut transport = Iceoryx2Transport::new();
         transport.set_fragment_size(1344);
-        let participant_factory = create_iceoryx2_participant_factory_with_transport(transport);
+        let participant_factory_async =
+            create_iceoryx2_participant_factory_with_transport(transport);
+        let participant_factory = DomainParticipantFactory::new(&participant_factory_async);
         let participant = participant_factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();
@@ -356,7 +359,8 @@ fn best_effort_write_and_receive_frag(c: &mut Criterion) {
     // Iceoryx2 (unfragmented, default 64KB datagram)
     {
         let domain_id = 214;
-        let participant_factory = create_iceoryx2_participant_factory();
+        let participant_factory_async = create_iceoryx2_participant_factory();
+        let participant_factory = DomainParticipantFactory::new(&participant_factory_async);
         let participant = participant_factory
             .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
             .unwrap();
