@@ -54,6 +54,56 @@ fn union_types() {
                 #[dust_dds(case = 2, )]
             	z(u8),
             }
+
+            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+            pub enum ShadowKind { ONE, TWO, }
+            pub mod shadow {
+                pub type ShadowKind = i32;
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[allow(non_camel_case_types)]
+                #[dust_dds(switch(ShadowKind), name = "shadow::Number")]
+                pub enum Number { #[dust_dds(case = 1,)] value(i32), }
+            }
+            pub mod types {
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[dust_dds(name = "types::Kind")]
+                pub enum Kind { FIRST, SECOND, THIRD, }
+            }
+            pub mod consumer {
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[allow(non_camel_case_types)]
+                #[dust_dds(switch(super::types::Kind), name = "consumer::Value")]
+                pub enum Value {
+                    #[dust_dds(case = super::types::Kind::FIRST,)] first(i32),
+                    #[dust_dds(case = super::types::Kind::SECOND,)] second(i32),
+                    #[dust_dds(case = super::types::Kind::THIRD,)] third(i32),
+                }
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[dust_dds(name = "consumer::LocalKind")]
+                pub enum LocalKind { ALPHA, BETA, }
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[allow(non_camel_case_types)]
+                #[dust_dds(switch(super::consumer::LocalKind), name = "consumer::LocalValue")]
+                pub enum LocalValue {
+                    #[dust_dds(case = super::consumer::LocalKind::ALPHA,)] alpha(i32),
+                    #[dust_dds(case = super::consumer::LocalKind::BETA,)] beta(i32),
+                }
+                pub type KindAlias = LocalKind;
+                pub const SELECT: super::consumer::LocalKind = super::consumer::LocalKind::ALPHA;
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[allow(non_camel_case_types)]
+                #[dust_dds(switch(super::consumer::LocalKind), name = "consumer::AliasedValue")]
+                pub enum AliasedValue {
+                    #[dust_dds(case = super::consumer::LocalKind::ALPHA,)] alpha(i32),
+                    #[dust_dds(case = super::consumer::LocalKind::BETA, default,)] other(i32),
+                }
+                #[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]
+                #[allow(non_camel_case_types)]
+                #[dust_dds(switch(super::consumer::LocalKind), name = "consumer::MultipleLabels")]
+                pub enum MultipleLabels {
+                    #[dust_dds(case = super::consumer::LocalKind::ALPHA, case = super::consumer::LocalKind::BETA,)] both(i32),
+                }
+            }
             "#
         .parse()
         .unwrap(),
