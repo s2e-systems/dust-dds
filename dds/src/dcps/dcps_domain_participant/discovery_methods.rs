@@ -2783,6 +2783,13 @@ impl DcpsDomainParticipant {
                                     )
                                 })
                         })
+                        .or_else(|| {
+                            self.domain_participant
+                                .discovered_participant_list
+                                .iter()
+                                .find(|p| p.guid_prefix == discovered_topic.key.value[0..12])
+                                .map(|p| InstanceHandle::new(p.dds_participant_data.key().value))
+                        })
                     else {
                         continue;
                     };
