@@ -1213,6 +1213,12 @@ impl DcpsDomainParticipant {
                                                     .ok();
                                                 type_register.add_pending_dependencies_lookup(
                                                     discovered_type_id.clone(),
+                                                    InstanceHandle::new(
+                                                        discovered_reader_data
+                                                            .dds_subscription_data
+                                                            .participant_key()
+                                                            .value,
+                                                    ),
                                                 );
                                             }
                                         } else {
@@ -1887,6 +1893,12 @@ impl DcpsDomainParticipant {
                                                     .ok();
                                                 type_register.add_pending_dependencies_lookup(
                                                     discovered_type_id.clone(),
+                                                    InstanceHandle::new(
+                                                        discovered_writer_data
+                                                            .dds_publication_data
+                                                            .participant_key()
+                                                            .value,
+                                                    ),
                                                 );
                                             }
                                         } else {
@@ -2418,7 +2430,7 @@ impl DcpsDomainParticipant {
                     .type_register
                     .get_pending_dependencies_type_id();
 
-                if let Some(type_id) = pending_id {
+                if let Some((type_id, target_participant)) = pending_id {
                     self.domain_participant
                         .type_register
                         .remove_pending_dependencies_lookup(&type_id);
@@ -2450,10 +2462,7 @@ impl DcpsDomainParticipant {
                                         + 1)
                                     .into(),
                                 },
-                                instance_name: format!(
-                                    "dds.builtin.TOS.{:x}",
-                                    self.domain_participant.instance_handle,
-                                ),
+                                instance_name: format!("dds.builtin.TOS.{:x}", target_participant),
                             },
                             call: TypeLookupCall::TypeLookupGetTypesHashId {
                                 get_types: TypeLookupGetTypesIn {
@@ -2745,6 +2754,38 @@ impl DcpsDomainParticipant {
                 .filter(|t| t.name.value.as_str() == topic.topic_name.as_ref())
             {
                 if let Some(discovered_type_information) = &discovered_topic.type_information {
+                    let Some(target_participant) = self
+                        .domain_participant
+                        .discovered_writer_list
+                        .iter()
+                        .find(|w| {
+                            w.dds_publication_data.topic_name()
+                                == discovered_topic.name.value.as_str()
+                                && w.dds_publication_data.type_information.as_ref()
+                                    == Some(discovered_type_information)
+                        })
+                        .map(|w| {
+                            InstanceHandle::new(w.dds_publication_data.participant_key().value)
+                        })
+                        .or_else(|| {
+                            self.domain_participant
+                                .discovered_reader_list
+                                .iter()
+                                .find(|r| {
+                                    r.dds_subscription_data.topic_name()
+                                        == discovered_topic.name.value.as_str()
+                                        && r.dds_subscription_data.type_information.as_ref()
+                                            == Some(discovered_type_information)
+                                })
+                                .map(|r| {
+                                    InstanceHandle::new(
+                                        r.dds_subscription_data.participant_key().value,
+                                    )
+                                })
+                        })
+                    else {
+                        continue;
+                    };
                     let discovered_type_id = &discovered_type_information
                         .complete
                         .typeid_with_size
@@ -2779,7 +2820,7 @@ impl DcpsDomainParticipant {
                                         },
                                         instance_name: format!(
                                             "dds.builtin.TOS.{:x}",
-                                            self.domain_participant.instance_handle,
+                                            target_participant,
                                         ),
                                     },
                                     call: TypeLookupCall::TypeLookupGetDependenciesHash {
@@ -2808,7 +2849,10 @@ impl DcpsDomainParticipant {
                                     .write_message(transport_participant, now);
                                 self.domain_participant
                                     .type_register
-                                    .add_pending_dependencies_lookup(discovered_type_id.clone());
+                                    .add_pending_dependencies_lookup(
+                                        discovered_type_id.clone(),
+                                        target_participant,
+                                    );
                             }
                         } else {
                             self.domain_participant
@@ -2848,7 +2892,7 @@ impl DcpsDomainParticipant {
                                         },
                                         instance_name: format!(
                                             "dds.builtin.TOS.{:x}",
-                                            self.domain_participant.instance_handle,
+                                            target_participant,
                                         ),
                                     },
                                     call: TypeLookupCall::TypeLookupGetTypesHashId {
