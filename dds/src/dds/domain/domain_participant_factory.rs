@@ -1,6 +1,8 @@
 use super::domain_participant::DomainParticipant;
 use crate::{
-    dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
+    dds_async::domain_participant_factory::{
+        DomainParticipantBuilderAsync, DomainParticipantFactoryAsync,
+    },
     domain::domain_participant_listener::DomainParticipantListener,
     infrastructure::{
         configuration::DustDdsConfiguration,
@@ -10,24 +12,27 @@ use crate::{
         status::StatusKind,
     },
     rtps_udp_transport::udp_transport::RtpsUdpTransport,
+    runtime::DdsRuntime,
     security::plugins::{
         access_control::AccessControl, authentication::Authentication,
         cryptographic::Cryptographic, types::DdsSecurityPlugins,
     },
-    std_runtime::executor::block_on,
+    std_runtime::{StdRuntime, executor::block_on},
+    transport::interface::Transport,
 };
 use tracing::warn;
 
 /// The sole purpose of this class is to allow the creation and destruction of [`DomainParticipant`] objects.
 /// [`DomainParticipantFactory`] itself has no factory. It is a pre-existing singleton object that can be accessed by means of the
 /// [`DomainParticipantFactory::get_instance`] operation.
-pub struct DomainParticipantFactory {
-    participant_factory_async: &'static DomainParticipantFactoryAsync,
+pub struct DomainParticipantFactory<'a, R: DdsRuntime = StdRuntime, T: Transport = RtpsUdpTransport>
+{
+    participant_factory_async: &'a DomainParticipantFactoryAsync<R, T>,
 }
 
-impl DomainParticipantFactory {
-    /// Construct a new ['DomainParticipantFactory'] from an existing ['DomainParticipantFactoryAsync'] static reference
-    pub fn new(participant_factory_async: &'static DomainParticipantFactoryAsync) -> Self {
+impl<'a, R: DdsRuntime, T: Transport> DomainParticipantFactory<'a, R, T> {
+    /// Construct a new [`DomainParticipantFactory`] from a [`DomainParticipantFactoryAsync`] reference.
+    pub fn new(participant_factory_async: &'a DomainParticipantFactoryAsync<R, T>) -> Self {
         Self {
             participant_factory_async,
         }
@@ -53,6 +58,19 @@ impl DomainParticipantFactory {
                 .create_participant(domain_id, qos, a_listener, mask),
         )
         .map(DomainParticipant::from)
+    }
+
+    /// Returns a [`DomainParticipantBuilder`] to configure and create a new [`DomainParticipant`]
+    /// with custom [`DustDdsConfiguration`] and/or [`DdsSecurityPlugins`].
+    pub fn participant_builder(
+        &self,
+        domain_id: DomainId,
+    ) -> DomainParticipantBuilder<'_, R, T, (), (), ()> {
+        DomainParticipantBuilder {
+            builder_async: self
+                .participant_factory_async
+                .participant_builder(domain_id),
+        }
     }
 
     /// This operation deletes an existing [`DomainParticipant`]. This operation can only be invoked if all domain entities belonging to
@@ -117,45 +135,99 @@ impl DomainParticipantFactory {
     }
 }
 
-impl DomainParticipantFactory {
+impl<'a, R: DdsRuntime, T: Transport> DomainParticipantFactory<'a, R, T> {
     #[doc(hidden)]
     pub fn shutdown(&self) {
         self.participant_factory_async.shutdown();
     }
 }
 
-impl DomainParticipantFactory {
+static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory<'static>> =
+    std::sync::OnceLock::new();
+
+impl DomainParticipantFactory<'static, StdRuntime, RtpsUdpTransport> {
     /// This operation returns the [`DomainParticipantFactory`] singleton. The operation is idempotent, that is, it can be called multiple
     /// times without side-effects and it will return the same [`DomainParticipantFactory`] instance.
     #[tracing::instrument]
     pub fn get_instance() -> &'static Self {
-        static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory> =
-            std::sync::OnceLock::new();
         PARTICIPANT_FACTORY.get_or_init(|| DomainParticipantFactory {
             participant_factory_async: DomainParticipantFactoryAsync::get_instance(),
         })
     }
 
-    /// This operation returns the [`DomainParticipantFactory`] singleton initialized with a custom transport and configuration.
-    /// The operation is idempotent, returning the existing instance if it has already been initialized.
-    #[tracing::instrument(skip(transport, configuration, security))]
-    pub fn get_custom_instance<
-        Auth: Authentication,
-        Access: AccessControl,
-        Crypto: Cryptographic,
-    >(
-        configuration: DustDdsConfiguration,
-        transport: RtpsUdpTransport,
-        security: Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
-    ) -> &'static Self {
-        static PARTICIPANT_FACTORY: std::sync::OnceLock<DomainParticipantFactory> =
-            std::sync::OnceLock::new();
-        PARTICIPANT_FACTORY.get_or_init(|| DomainParticipantFactory {
-            participant_factory_async: DomainParticipantFactoryAsync::get_custom_instance(
-                configuration,
-                transport,
-                security,
-            ),
-        })
+    /// This operation initializes and returns the [`DomainParticipantFactory`] singleton with a custom transport.
+    /// Returns [`DdsError::PreconditionNotMet`](crate::infrastructure::error::DdsError::PreconditionNotMet) if the factory singleton has already been initialized.
+    #[tracing::instrument(skip(transport))]
+    pub fn get_custom_instance(transport: RtpsUdpTransport) -> DdsResult<&'static Self> {
+        let participant_factory_async =
+            DomainParticipantFactoryAsync::get_custom_instance(transport)?;
+        Ok(
+            PARTICIPANT_FACTORY.get_or_init(|| DomainParticipantFactory {
+                participant_factory_async,
+            }),
+        )
+    }
+}
+
+/// Builder for creating a [`DomainParticipant`] with custom configuration and/or security plugins.
+pub struct DomainParticipantBuilder<
+    'a,
+    R: DdsRuntime = StdRuntime,
+    T: Transport = RtpsUdpTransport,
+    Auth = (),
+    Access = (),
+    Crypto = (),
+> {
+    builder_async: DomainParticipantBuilderAsync<'a, R, T, Auth, Access, Crypto>,
+}
+
+impl<'a, R, T, Auth, Access, Crypto> DomainParticipantBuilder<'a, R, T, Auth, Access, Crypto>
+where
+    R: DdsRuntime,
+    T: Transport,
+    Auth: Authentication,
+    Access: AccessControl,
+    Crypto: Cryptographic,
+{
+    /// Set the [`DomainParticipantQos`] for the participant.
+    pub fn qos(mut self, qos: QosKind<DomainParticipantQos>) -> Self {
+        self.builder_async = self.builder_async.qos(qos);
+        self
+    }
+
+    /// Set the [`DustDdsConfiguration`] for the participant.
+    pub fn configuration(mut self, configuration: DustDdsConfiguration) -> Self {
+        self.builder_async = self.builder_async.configuration(configuration);
+        self
+    }
+
+    /// Set the [`DomainParticipantListener`] and status mask for the participant.
+    pub fn listener(
+        mut self,
+        a_listener: impl DomainParticipantListener + Send + 'static,
+        mask: &[StatusKind],
+    ) -> Self {
+        self.builder_async = self.builder_async.listener(a_listener, mask);
+        self
+    }
+
+    /// Set the [`DdsSecurityPlugins`] for the participant.
+    pub fn security<NewAuth, NewAccess, NewCrypto>(
+        self,
+        security: DdsSecurityPlugins<NewAuth, NewAccess, NewCrypto>,
+    ) -> DomainParticipantBuilder<'a, R, T, NewAuth, NewAccess, NewCrypto>
+    where
+        NewAuth: Authentication,
+        NewAccess: AccessControl,
+        NewCrypto: Cryptographic,
+    {
+        DomainParticipantBuilder {
+            builder_async: self.builder_async.security(security),
+        }
+    }
+
+    /// Create the [`DomainParticipant`] with the configured options.
+    pub fn create(self) -> DdsResult<DomainParticipant> {
+        block_on(self.builder_async.create()).map(DomainParticipant::from)
     }
 }

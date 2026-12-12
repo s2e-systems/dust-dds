@@ -10,8 +10,6 @@ use dust_dds::{
         time::{Duration, DurationKind},
         type_support::DdsType,
     },
-    rtps_udp_transport::udp_transport::RtpsUdpTransport,
-    security::plugins::types::DdsSecurityPlugins,
     wait_set::{Condition, WaitSet},
     xtypes::type_support::TypeSupport,
 };
@@ -42,14 +40,12 @@ fn heterogeneous_types_with_type_information_disabled_should_read_write() {
         .enable_type_information(false)
         .build()
         .unwrap();
-    let participant_factory = DomainParticipantFactory::get_custom_instance(
-        configuration,
-        RtpsUdpTransport::default(),
-        DdsSecurityPlugins::disabled(),
-    );
+    let participant_factory = DomainParticipantFactory::get_instance();
 
     let participant1 = participant_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .configuration(configuration.clone())
+        .create()
         .unwrap();
 
     let topic1 = participant1
@@ -84,7 +80,9 @@ fn heterogeneous_types_with_type_information_disabled_should_read_write() {
         .unwrap();
 
     let participant2 = participant_factory
-        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .participant_builder(domain_id)
+        .configuration(configuration)
+        .create()
         .unwrap();
 
     let topic2 = participant2

@@ -283,7 +283,6 @@ impl BuiltinSubscriber {
         .into_iter()
         .flatten()
     }
-
     pub fn stateful_data_reader_list(
         &self,
     ) -> impl Iterator<Item = &DataReaderEntity<RtpsStatefulReader>> {

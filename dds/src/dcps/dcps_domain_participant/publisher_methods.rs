@@ -298,6 +298,7 @@ impl DcpsDomainParticipant {
                             }
                             writer.is_in_coherent_set = false;
                             writer.first_coherent_sequence_number = None;
+                            writer.prune_obsolete_changes();
                         }
                     }
                     PresentationQosPolicyAccessScopeKind::Group => {
@@ -365,12 +366,14 @@ impl DcpsDomainParticipant {
                                     .write_message(transport_participant, now);
                                 writer.is_in_coherent_set = false;
                                 writer.first_coherent_sequence_number = None;
+                                writer.prune_obsolete_changes();
                             }
                             publisher.group_coherent_set = None;
                         } else {
                             for writer in &mut publisher.data_writer_list {
                                 writer.is_in_coherent_set = false;
                                 writer.first_coherent_sequence_number = None;
+                                writer.prune_obsolete_changes();
                             }
                         }
                     }

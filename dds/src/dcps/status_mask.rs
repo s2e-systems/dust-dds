@@ -5,6 +5,18 @@ use crate::infrastructure::status::StatusKind;
 pub struct StatusMask(u16);
 
 impl StatusMask {
+    pub(crate) fn insert(&mut self, status: &StatusKind) {
+        self.0 |= Self::status_kind_bit(status);
+    }
+
+    pub(crate) fn remove(&mut self, status: &StatusKind) {
+        self.0 &= !Self::status_kind_bit(status);
+    }
+
+    pub(crate) fn intersects(&self, other: &Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
     /// Checks if the status kind is enabled in this mask.
     pub fn is_enabled(&self, status: &StatusKind) -> bool {
         (self.0 & Self::status_kind_bit(status)) != 0

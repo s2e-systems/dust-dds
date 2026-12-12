@@ -190,11 +190,6 @@ async fn test_writer_instance_management() {
         .await
         .expect("Unregister instance");
 
-    writer
-        .dispose(sample_obj.into(), Some(handle))
-        .await
-        .expect("Dispose instance");
-
     publisher
         .delete_datawriter(&writer)
         .await

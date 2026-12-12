@@ -1637,6 +1637,7 @@ impl DcpsDomainParticipant {
                                         n.send(Ok(()));
                                     }
                                 }
+                                dw.prune_obsolete_changes();
                             }
                         }
                         for dw in self

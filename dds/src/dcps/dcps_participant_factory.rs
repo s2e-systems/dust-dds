@@ -31,7 +31,7 @@ use crate::{
             },
             type_register::TypeRegister,
         },
-        dcps_mail::{DcpsReply, DeleteParticipantMail, DomainParticipantMail},
+        dcps_mail::{DcpsReply, DomainParticipantMail},
         listeners::domain_participant_listener::DcpsDomainParticipantListener,
         status_mask::StatusMask,
         xtypes_glue::key_and_instance_handle::KeyHolderType,
@@ -92,24 +92,22 @@ pub struct DcpsParticipantFactory {
     participant_list: Vec<ParticipantRecord>,
     qos: DomainParticipantFactoryQos,
     default_participant_qos: DomainParticipantQos,
-    configuration: DustDdsConfiguration,
 }
 
 impl DcpsParticipantFactory {
-    pub fn new(configuration: DustDdsConfiguration) -> Self {
+    pub fn new() -> Self {
         Self {
             participant_list: Default::default(),
             qos: Default::default(),
             default_participant_qos: Default::default(),
-            configuration,
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn create_participant<
-        Auth,
-        Access,
-        Crypto,
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
         T: crate::transport::interface::Transport,
         Timer: crate::runtime::Timer + Clone + Send + 'static,
         Clock: crate::runtime::Clock + Clone + Send + 'static,
@@ -120,18 +118,14 @@ impl DcpsParticipantFactory {
         qos: QosKind<DomainParticipantQos>,
         dcps_listener: Option<DcpsDomainParticipantListener>,
         listener_mask: StatusMask,
+        configuration: DustDdsConfiguration,
         transport: &mut T,
         now: Time,
         timer: &Timer,
         clock: &Clock,
         spawner: &Spawner,
-        security_plugins: &mut Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
-    ) -> DdsResult<(InstanceHandle, DcpsSender)>
-    where
-        Auth: Authentication,
-        Access: AccessControl,
-        Crypto: Cryptographic,
-    {
+        mut security: Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
+    ) -> DdsResult<(InstanceHandle, DcpsSender)> {
         let domain_participant_qos = match qos {
             QosKind::Default => self.default_participant_qos.clone(),
             QosKind::Specific(q) => q,
@@ -143,7 +137,7 @@ impl DcpsParticipantFactory {
 
         let candidate_participant_guid = transport_participant.guid();
 
-        let (guid, security_info) = if let Some(security) = security_plugins {
+        let (guid, security_info) = if let Some(security) = security.as_mut() {
             let ValidateLocalIdentityOut {
                 local_identity_handle,
                 adjusted_participant_guid,
@@ -494,29 +488,29 @@ impl DcpsParticipantFactory {
             subscriber_counter: 0,
             domain_participant,
             dcps_sender: participant_sender.clone(),
-            domain_tag: self.configuration.domain_tag().to_string(),
-            enable_type_information: self.configuration.enable_type_information(),
+            domain_tag: configuration.domain_tag().to_string(),
+            enable_type_information: configuration.enable_type_information(),
             security_info,
         };
 
         if self.qos.entity_factory.autoenable_created_entities {
             dcps_participant.enable_domain_participant(
                 now,
-                self.configuration.domain_tag().to_string(),
+                configuration.domain_tag().to_string(),
                 &mut transport_participant,
             )?;
         }
 
         let run_loop = Arc::new(AtomicBool::new(true));
         let run_loop_clone = run_loop.clone();
-        let participant_announcement_interval =
-            self.configuration.participant_announcement_interval();
-        let domain_tag = self.configuration.domain_tag().to_string();
+        let participant_announcement_interval = configuration.participant_announcement_interval();
+        let domain_tag = configuration.domain_tag().to_string();
         let mut timer_handle = timer.clone();
         let clock_clone = clock.clone();
         let spawner_clone = spawner.clone();
 
         let task_handle = spawner.spawn(async move {
+            let _security = security;
             let span = tracing::trace_span!("dds_participant_loop");
             let _enter = span.enter();
             while run_loop_clone.load(core::sync::atomic::Ordering::Relaxed) {
@@ -586,7 +580,18 @@ impl DcpsParticipantFactory {
         Ok((participant_handle, participant_sender))
     }
 
-    pub async fn delete_participant<T: Transport>(
+    pub fn get_participant_sender(
+        &self,
+        participant_handle: &InstanceHandle,
+    ) -> DdsResult<DcpsSender> {
+        self.participant_list
+            .iter()
+            .find(|r| &r.handle == participant_handle)
+            .map(|r| r.sender.clone())
+            .ok_or(DdsError::AlreadyDeleted)
+    }
+
+    pub fn remove_participant<T: Transport>(
         &mut self,
         participant_handle: &InstanceHandle,
         transport: &mut T,
@@ -596,9 +601,6 @@ impl DcpsParticipantFactory {
             .iter()
             .position(|r| &r.handle == participant_handle)
             .ok_or(DdsError::AlreadyDeleted)?;
-
-        let record = &self.participant_list[index];
-        record.sender.execute(DeleteParticipantMail).await?;
 
         let record = self.participant_list.remove(index);
         record

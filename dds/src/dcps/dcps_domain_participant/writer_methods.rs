@@ -289,6 +289,7 @@ impl DcpsDomainParticipant {
             data_writer
                 .transport_writer
                 .write_message(transport_participant, now);
+            data_writer.prune_obsolete_changes();
         }
         res
     }
@@ -375,52 +376,41 @@ impl DcpsDomainParticipant {
         )?;
 
         if let HistoryQosPolicyKind::KeepLast(depth) = data_writer.qos.history.kind {
-            let smallest_seq_num_instance = data_writer
-                .registered_instance_info
-                .iter()
-                .find(|x| x.instance_handle == instance_handle)
-                .and_then(|s| {
-                    if s.samples.len() == depth as usize {
-                        s.samples.front().copied()
-                    } else {
-                        None
-                    }
-                });
+            if data_writer.qos.reliability.kind == ReliabilityQosPolicyKind::Reliable {
+                let smallest_seq_num_instance = data_writer
+                    .registered_instance_info
+                    .iter()
+                    .find(|x| x.instance_handle == instance_handle)
+                    .and_then(|s| {
+                        if s.samples.len() == depth as usize {
+                            s.samples.front().copied()
+                        } else {
+                            None
+                        }
+                    });
 
-            if let Some(smallest_seq_num_instance) = smallest_seq_num_instance {
-                if data_writer.qos.reliability.kind == ReliabilityQosPolicyKind::Reliable
-                    && !data_writer
+                if let Some(smallest_seq_num_instance) = smallest_seq_num_instance {
+                    if !data_writer
                         .transport_writer
                         .is_change_acknowledged(smallest_seq_num_instance)
-                {
-                    if data_writer.pending_write_sample.is_some() {
-                        return Err(DdsError::Error(String::from(
-                            "Another writer already waiting for acknowledgements.",
-                        )));
-                    }
-                    let expiration_time = match data_writer.qos.reliability.max_blocking_time {
-                        DurationKind::Finite(t) => Some(now + t),
-                        DurationKind::Infinite => None,
-                    };
-                    let (reply_sender, reply_receiver) = oneshot();
-                    data_writer.pending_write_sample = Some(PendingWriteSample {
-                        dynamic_data: dynamic_data.clone(),
-                        timestamp,
-                        reply_sender,
-                        expiration_time,
-                    });
-                    return Ok(Some(reply_receiver));
-                }
-
-                if let Some(s) = data_writer
-                    .registered_instance_info
-                    .iter_mut()
-                    .find(|x| x.instance_handle == instance_handle)
-                {
-                    if let Some(smallest_seq_num_instance) = s.samples.pop_front() {
-                        data_writer
-                            .transport_writer
-                            .remove_change(smallest_seq_num_instance);
+                    {
+                        if data_writer.pending_write_sample.is_some() {
+                            return Err(DdsError::Error(String::from(
+                                "Another writer already waiting for acknowledgements.",
+                            )));
+                        }
+                        let expiration_time = match data_writer.qos.reliability.max_blocking_time {
+                            DurationKind::Finite(t) => Some(now + t),
+                            DurationKind::Infinite => None,
+                        };
+                        let (reply_sender, reply_receiver) = oneshot();
+                        data_writer.pending_write_sample = Some(PendingWriteSample {
+                            dynamic_data: dynamic_data.clone(),
+                            timestamp,
+                            reply_sender,
+                            expiration_time,
+                        });
+                        return Ok(Some(reply_receiver));
                     }
                 }
             }
@@ -453,6 +443,7 @@ impl DcpsDomainParticipant {
         data_writer
             .transport_writer
             .write_message(transport_participant, now);
+        data_writer.prune_obsolete_changes();
 
         Ok(None)
     }
@@ -532,6 +523,7 @@ impl DcpsDomainParticipant {
             data_writer
                 .transport_writer
                 .write_message(transport_participant, now);
+            data_writer.prune_obsolete_changes();
         }
         res
     }
@@ -762,23 +754,6 @@ impl DcpsDomainParticipant {
                                 }
                             };
 
-                        if let HistoryQosPolicyKind::KeepLast(depth) = data_writer.qos.history.kind
-                        {
-                            if let Some(s) = data_writer
-                                .registered_instance_info
-                                .iter_mut()
-                                .find(|x| x.instance_handle == instance_handle)
-                            {
-                                if s.samples.len() == depth as usize {
-                                    if let Some(smallest_seq_num_instance) = s.samples.pop_front() {
-                                        data_writer
-                                            .transport_writer
-                                            .remove_change(smallest_seq_num_instance);
-                                    }
-                                }
-                            }
-                        }
-
                         let (group_coherent_set, group_seq_num) =
                             if publisher.qos.presentation.access_scope
                                 == PresentationQosPolicyAccessScopeKind::Group
@@ -810,6 +785,7 @@ impl DcpsDomainParticipant {
                             data_writer
                                 .transport_writer
                                 .write_message(transport_participant, now);
+                            data_writer.prune_obsolete_changes();
                         }
                     }
                 }
