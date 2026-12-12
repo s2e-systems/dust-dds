@@ -274,11 +274,15 @@ pub const CBIT_AES256_GCM: CryptoAlgorithmBit = 1 << 1;
 /// If no version is present, defaults to major version `"1"`.
 fn parse_class_id(s: &str) -> (&str, &str) {
     if let Some((class, version)) = s.rsplit_once(':') {
-        let major = version.split('.').next().unwrap_or("1");
-        (class, major)
-    } else {
-        (s, "1")
+        let mut parts = version.split('.');
+        if let Some(major) = parts.next()
+            && !major.is_empty()
+            && major.bytes().all(|b| b.is_ascii_digit())
+        {
+            return (class, major);
+        }
     }
+    (s, "1")
 }
 
 /// Checks whether two class IDs are compatible according to DDS Security Section 10.3.2.1 and 10.4.2.2.

@@ -42,8 +42,9 @@ use crate::{
             data_writer_entity::{DataWriterEntity, IncompatibleSubscriptions},
             participant_entity::{
                 DcpsDomainParticipant, DcpsParticipantSecurityInfo, DiscoveredParticipantInfo,
-                DomainParticipantEntity,
+                DomainParticipantEntity, RemoteAuthPhase, RemoteAuthState,
             },
+            security_methods::RemoteParticipantSecurityHandles,
             user_defined_data_reader::UserDefinedDataReader,
             user_defined_data_writer::UserDefinedDataWriter,
         },
@@ -80,6 +81,7 @@ use crate::{
         types::{DurabilityKind, PROTOCOLVERSION, ReliabilityKind, VENDOR_ID_S2E},
     },
     security::{
+        plugins::authentication::Authentication,
         builtin_constants::{
             ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
             ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
@@ -2920,7 +2922,7 @@ impl DcpsDomainParticipant {
 
         let remote_digital_signature = remote.digital_signature.unwrap_or_default();
         if !local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .digital_signature
             .is_compatible_with(&remote_digital_signature)
         {
@@ -2929,7 +2931,7 @@ impl DcpsDomainParticipant {
 
         let remote_key_establishment = remote.key_establishment.unwrap_or_default();
         if !local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .key_establishment
             .is_compatible_with(&remote_key_establishment)
         {
@@ -2938,18 +2940,27 @@ impl DcpsDomainParticipant {
 
         let remote_symmetric_cipher = remote.symmetric_cipher.unwrap_or_default();
         local_security
-            .adjusted_algorithm_info
+            .algorithm_info
             .symmetric_cipher
             .is_compatible_with(&remote_symmetric_cipher)
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub(crate) fn add_discovered_participant(
+    #[tracing::instrument(skip(
+        self,
+        transport_participant,
+        auth_plugin,
+        local_identity_handle,
+        remote_handles
+    ))]
+    pub(crate) fn add_discovered_participant<Auth: Authentication>(
         &mut self,
         discovered_participant_data: &SpdpDiscoveredParticipantData,
         now: Time,
         domain_tag: String,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        auth_plugin: Option<&mut Auth>,
+        local_identity_handle: Option<&Auth::IdentityHandle>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
     ) -> bool {
         // Check that the domainId of the discovered participant equals the local one.
         // If it is not equal then there the local endpoints are not configured to
@@ -2981,24 +2992,24 @@ impl DcpsDomainParticipant {
             .any(|handle| handle == &discovered_participant_data.dds_participant_data.key.value);
 
         if is_domain_id_matching && is_domain_tag_matching && !is_participant_ignored {
-            let is_remote_authenticated = if let Some(local_security) = &self.security_info {
+            let is_local_participant = discovered_participant_data.participant_proxy.guid_prefix
+                == Guid::from(<[u8; 16]>::from(self.domain_participant.instance_handle)).prefix();
+            let (should_start_auth, allow_unauth) = if is_local_participant {
+                (false, false)
+            } else if let Some(local_security) = &self.security_info {
                 let is_compatible = Self::is_security_plugin_compatible(
                     local_security,
                     &discovered_participant_data.dds_participant_data,
                 );
-                if !local_security
+                let allow_unauth = local_security
                     .participant_security_config
-                    .allow_unauthenticated_participants
-                {
-                    if !is_compatible {
+                    .allow_unauthenticated_participants;
+                if !is_compatible {
+                    if !allow_unauth {
                         // Discovered DomainParticipant entities that do not implement the DDS Security specification
                         // or do not contain compatible Security Plugins shall be rejected without attempting to authenticate them.
                         return false;
                     }
-                    true
-                } else if is_compatible {
-                    true
-                } else {
                     // allow_unauthenticated_participants is TRUE:
                     // allow matching other DomainParticipants—even if the remote DomainParticipant cannot authenticate—
                     // as long as there is not already a valid authentication with the same DomainParticipant's GUID.
@@ -3014,15 +3025,32 @@ impl DcpsDomainParticipant {
                     if already_authenticated {
                         return false;
                     }
-                    false
+                    (false, true)
+                } else {
+                    (true, allow_unauth)
                 }
             } else {
-                false
+                (false, false)
             };
 
             if !is_participant_discovered {
+                let mut auth = RemoteAuthState::default();
+                if should_start_auth {
+                    let prefix = discovered_participant_data.participant_proxy.guid_prefix;
+                    if let Some(sec) = &mut self.security_info {
+                        if let Some(pos) = sec
+                            .pending_auth_requests
+                            .iter()
+                            .position(|(p, _)| *p == prefix)
+                        {
+                            let (_, tok) = sec.pending_auth_requests.swap_remove(pos);
+                            auth.remote_auth_request_token = Some(tok);
+                        }
+                    }
+                }
                 let discovered_participant_info = DiscoveredParticipantInfo {
                     dds_participant_data: discovered_participant_data.dds_participant_data.clone(),
+                    spdp_data: discovered_participant_data.clone(),
                     guid_prefix: discovered_participant_data.participant_proxy.guid_prefix,
                     default_unicast_locator_list: discovered_participant_data
                         .participant_proxy
@@ -3034,7 +3062,8 @@ impl DcpsDomainParticipant {
                         .clone(),
                     lease_duration: discovered_participant_data.lease_duration,
                     last_communication_timestamp: now,
-                    is_authenticated: is_remote_authenticated,
+                    is_authenticated: is_local_participant && self.security_info.is_some(),
+                    auth,
                 };
                 self.domain_participant
                     .discovered_participant_list
@@ -3042,23 +3071,25 @@ impl DcpsDomainParticipant {
 
                 self.announce_participant(now, domain_tag, transport_participant);
 
-                self.add_matched_participant_message_reader(discovered_participant_data);
-                self.add_matched_participant_message_writer(discovered_participant_data);
-                self.add_matched_publications_detector(discovered_participant_data);
-                self.add_matched_publications_announcer(discovered_participant_data);
-                self.add_matched_subscriptions_detector(discovered_participant_data);
-                self.add_matched_subscriptions_announcer(discovered_participant_data);
-                self.add_matched_topics_detector(discovered_participant_data);
-                self.add_matched_topics_announcer(discovered_participant_data);
-
-                self.add_matched_service_request_data_reader(discovered_participant_data);
-                self.add_matched_service_request_data_writer(discovered_participant_data);
-                self.add_matched_service_reply_data_reader(discovered_participant_data);
-                self.add_matched_service_reply_data_writer(discovered_participant_data);
-                self.add_matched_security_builtin_endpoints(
-                    discovered_participant_data,
-                    is_remote_authenticated,
-                );
+                if should_start_auth {
+                    self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
+                    if let (Some(auth_plugin), Some(local_identity_handle)) =
+                        (auth_plugin, local_identity_handle)
+                    {
+                        let remote_guid =
+                            Guid::from(discovered_participant_data.dds_participant_data.key.value);
+                        self.run_validate_remote_identity(
+                            remote_guid,
+                            now,
+                            transport_participant,
+                            auth_plugin,
+                            local_identity_handle,
+                            remote_handles,
+                        );
+                    }
+                } else {
+                    self.match_regular_builtin_endpoints(discovered_participant_data);
+                }
             } else if let Some(p) = self
                 .domain_participant
                 .discovered_participant_list
@@ -3068,7 +3099,10 @@ impl DcpsDomainParticipant {
                         == discovered_participant_data.dds_participant_data.key.value
                 })
             {
+                let was_authenticated = p.is_authenticated;
+                let phase = p.auth.phase.clone();
                 p.dds_participant_data = discovered_participant_data.dds_participant_data.clone();
+                p.spdp_data = discovered_participant_data.clone();
                 p.default_unicast_locator_list = discovered_participant_data
                     .participant_proxy
                     .default_unicast_locator_list
@@ -3079,7 +3113,29 @@ impl DcpsDomainParticipant {
                     .clone();
                 p.lease_duration = discovered_participant_data.lease_duration;
                 p.last_communication_timestamp = now;
-                p.is_authenticated = is_remote_authenticated;
+
+                if should_start_auth
+                    && !was_authenticated
+                    && phase == RemoteAuthPhase::Unvalidated
+                {
+                    self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
+                    if let (Some(auth_plugin), Some(local_identity_handle)) =
+                        (auth_plugin, local_identity_handle)
+                    {
+                        let remote_guid =
+                            Guid::from(discovered_participant_data.dds_participant_data.key.value);
+                        self.run_validate_remote_identity(
+                            remote_guid,
+                            now,
+                            transport_participant,
+                            auth_plugin,
+                            local_identity_handle,
+                            remote_handles,
+                        );
+                    }
+                } else if !should_start_auth && !was_authenticated && allow_unauth {
+                    self.match_regular_builtin_endpoints(discovered_participant_data);
+                }
             }
             true
         } else {
@@ -3755,15 +3811,31 @@ impl DcpsDomainParticipant {
         dr.transport_reader.delete_matched_writer(guid);
     }
 
-    fn add_matched_security_builtin_endpoints(
+    pub(crate) fn match_regular_builtin_endpoints(
         &mut self,
         discovered_participant_data: &SpdpDiscoveredParticipantData,
-        is_remote_authenticated: bool,
+    ) {
+        self.add_matched_participant_message_reader(discovered_participant_data);
+        self.add_matched_participant_message_writer(discovered_participant_data);
+        self.add_matched_publications_detector(discovered_participant_data);
+        self.add_matched_publications_announcer(discovered_participant_data);
+        self.add_matched_subscriptions_detector(discovered_participant_data);
+        self.add_matched_subscriptions_announcer(discovered_participant_data);
+        self.add_matched_topics_detector(discovered_participant_data);
+        self.add_matched_topics_announcer(discovered_participant_data);
+        self.add_matched_service_request_data_reader(discovered_participant_data);
+        self.add_matched_service_request_data_writer(discovered_participant_data);
+        self.add_matched_service_reply_data_reader(discovered_participant_data);
+        self.add_matched_service_reply_data_writer(discovered_participant_data);
+    }
+
+    pub(crate) fn add_matched_stateless_builtin_endpoints(
+        &mut self,
+        discovered_participant_data: &SpdpDiscoveredParticipantData,
     ) {
         let endpoints = &discovered_participant_data
             .participant_proxy
             .available_builtin_endpoints;
-        let guid_prefix = discovered_participant_data.participant_proxy.guid_prefix;
         let unicast_locators = &discovered_participant_data
             .participant_proxy
             .metatraffic_unicast_locator_list;
@@ -3784,6 +3856,35 @@ impl DcpsDomainParticipant {
                 }
             }
         }
+    }
+
+    pub(crate) fn is_remote_participant_authenticated_by_handle(
+        &self,
+        handle: &InstanceHandle,
+    ) -> bool {
+        self.domain_participant
+            .discovered_participant_list
+            .iter()
+            .any(|p| &p.dds_participant_data.key.value == handle && p.is_authenticated)
+    }
+
+    pub(crate) fn add_matched_security_builtin_endpoints(
+        &mut self,
+        discovered_participant_data: &SpdpDiscoveredParticipantData,
+        is_remote_authenticated: bool,
+    ) {
+        let endpoints = &discovered_participant_data
+            .participant_proxy
+            .available_builtin_endpoints;
+        let guid_prefix = discovered_participant_data.participant_proxy.guid_prefix;
+        let unicast_locators = &discovered_participant_data
+            .participant_proxy
+            .metatraffic_unicast_locator_list;
+        let multicast_locators = &discovered_participant_data
+            .participant_proxy
+            .metatraffic_multicast_locator_list;
+
+        self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
 
         if !is_remote_authenticated {
             return;

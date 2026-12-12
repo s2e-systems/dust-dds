@@ -22,6 +22,7 @@ use crate::{
             data_reader_entity::AddChangeResult,
             participant_entity::DcpsDomainParticipant,
             reader_methods::deserialize_topic_type,
+            security_methods::RemoteParticipantSecurityHandles,
             topic_entity::get_topic_type_support,
         },
         listeners::domain_participant_listener::ListenerMail,
@@ -660,11 +661,14 @@ impl DcpsDomainParticipant {
         }
     }
 
-    pub fn process_builtin_cache_changes(
+    pub fn process_builtin_cache_changes<Auth: crate::security::plugins::authentication::Authentication>(
         &mut self,
         reception_timestamp: Time,
         domain_tag: String,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        mut auth_plugin: Option<&mut Auth>,
+        local_identity_handle: Option<&Auth::IdentityHandle>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
     ) {
         // 1. SPDP Participant Reader
         let changes = &mut self
@@ -692,12 +696,17 @@ impl DcpsDomainParticipant {
                     let instance_handle = InstanceHandle::new(
                         discovered_participant_data.dds_participant_data.key.value,
                     );
-                    if self.add_discovered_participant(
-                        &discovered_participant_data,
-                        reception_timestamp,
-                        domain_tag.clone(),
-                        transport_participant,
-                    ) {
+                    if !self.is_remote_participant_authenticated_by_handle(&instance_handle)
+                        && self.add_discovered_participant(
+                            &discovered_participant_data,
+                            reception_timestamp,
+                            domain_tag.clone(),
+                            transport_participant,
+                            auth_plugin.as_deref_mut(),
+                            local_identity_handle,
+                            remote_handles,
+                        )
+                    {
                         self.domain_participant
                             .builtin_subscriber
                             .dcps_participant_reader
@@ -715,7 +724,9 @@ impl DcpsDomainParticipant {
             } else {
                 let instance_handle =
                     InstanceHandle::new(cache_change.instance_handle.unwrap_or_default());
-                if self.remove_discovered_participant(&instance_handle, reception_timestamp) {
+                if !self.is_remote_participant_authenticated_by_handle(&instance_handle)
+                    && self.remove_discovered_participant(&instance_handle, reception_timestamp)
+                {
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_participant_reader
@@ -769,6 +780,9 @@ impl DcpsDomainParticipant {
                         reception_timestamp,
                         domain_tag.clone(),
                         transport_participant,
+                        auth_plugin.as_deref_mut(),
+                        local_identity_handle,
+                        remote_handles,
                     ) {
                         if let Some(secure_reader) = &mut self
                             .domain_participant
@@ -1240,11 +1254,12 @@ impl DcpsDomainParticipant {
             {
                 matched_participant.last_communication_timestamp = reception_timestamp;
             }
-            if deserialize_top_level_type(
+            if let Some(msg) = deserialize_top_level_type(
                 ParticipantGenericMessage::TYPE,
                 cache_change.data_value.as_ref(),
             )
-            .is_ok()
+            .ok()
+            .and_then(|mut d| ParticipantGenericMessage::create_sample(&mut d))
             {
                 if let Some(dr) = &mut self
                     .domain_participant
@@ -1261,6 +1276,14 @@ impl DcpsDomainParticipant {
                     )
                     .ok();
                 }
+                self.handle_stateless_security_message(
+                    &msg,
+                    reception_timestamp,
+                    transport_participant,
+                    auth_plugin.as_deref_mut(),
+                    local_identity_handle,
+                    remote_handles,
+                );
             }
         }
 
