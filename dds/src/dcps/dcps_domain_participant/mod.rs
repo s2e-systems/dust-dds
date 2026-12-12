@@ -11,6 +11,7 @@ pub mod participant_methods;
 pub mod publisher_methods;
 pub mod reader_methods;
 pub mod rtps_traits;
+pub mod security_methods;
 pub mod status_condition_methods;
 pub mod subscriber_entity;
 pub mod subscriber_methods;

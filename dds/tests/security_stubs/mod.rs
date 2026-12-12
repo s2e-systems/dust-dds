@@ -38,7 +38,7 @@ pub struct StubAuthentication {
                     DomainId,
                     &DomainParticipantQos,
                     Guid,
-                ) -> Result<ValidateLocalIdentityOut<u32>, ValidationResult>
+                ) -> ValidationResult<ValidateLocalIdentityOut<u32>>
                 + Send,
         >,
     >,
@@ -49,14 +49,13 @@ pub struct StubAuthentication {
                     IdentityToken,
                     Option<AuthRequestMessageToken>,
                     Guid,
-                ) -> Result<ValidateRemoteIdentityOut<u32>, ValidationResult>
+                ) -> ValidationResult<ValidateRemoteIdentityOut<u32>>
                 + Send,
         >,
     >,
     pub begin_handshake_request_fn: Option<
         Box<
-            dyn FnMut(&u32, &u32, &[u8]) -> Result<BeginHandshakeRequestOut<u64>, ValidationResult>
-                + Send,
+            dyn FnMut(&u32, &u32, &[u8]) -> ValidationResult<BeginHandshakeRequestOut<u64>> + Send,
         >,
     >,
     pub begin_handshake_reply_fn: Option<
@@ -66,7 +65,7 @@ pub struct StubAuthentication {
                     &u32,
                     &u32,
                     &[u8],
-                ) -> Result<BeginHandshakeReplyOut<u64>, ValidationResult>
+                ) -> ValidationResult<BeginHandshakeReplyOut<u64>>
                 + Send,
         >,
     >,
@@ -75,7 +74,7 @@ pub struct StubAuthentication {
             dyn FnMut(
                     HandshakeMessageToken,
                     &u64,
-                ) -> Result<HandshakeMessageToken, ValidationResult>
+                ) -> ValidationResult<Option<HandshakeMessageToken>>
                 + Send,
         >,
     >,
@@ -111,11 +110,11 @@ impl Authentication for StubAuthentication {
         domain_id: DomainId,
         participant_qos: &DomainParticipantQos,
         candidate_participant_guid: Guid,
-    ) -> Result<ValidateLocalIdentityOut<Self::IdentityHandle>, ValidationResult> {
+    ) -> ValidationResult<ValidateLocalIdentityOut<Self::IdentityHandle>> {
         if let Some(ref mut f) = self.validate_local_identity_fn {
             f(domain_id, participant_qos, candidate_participant_guid)
         } else {
-            Ok(ValidateLocalIdentityOut {
+            ValidationResult::ValidationOk(ValidateLocalIdentityOut {
                 local_identity_handle: 1,
                 adjusted_participant_guid: candidate_participant_guid,
             })
@@ -128,7 +127,7 @@ impl Authentication for StubAuthentication {
         remote_identity_token: IdentityToken,
         remote_auth_request_token: Option<AuthRequestMessageToken>,
         remote_participant_guid: Guid,
-    ) -> Result<ValidateRemoteIdentityOut<Self::IdentityHandle>, ValidationResult> {
+    ) -> ValidationResult<ValidateRemoteIdentityOut<Self::IdentityHandle>> {
         if let Some(ref mut f) = self.validate_remote_identity_fn {
             f(
                 local_identity_handle,
@@ -137,7 +136,7 @@ impl Authentication for StubAuthentication {
                 remote_participant_guid,
             )
         } else {
-            Ok(ValidateRemoteIdentityOut {
+            ValidationResult::ValidationOk(ValidateRemoteIdentityOut {
                 remote_identity_handle: 1,
                 local_auth_request_token: AuthRequestMessageToken::default(),
             })
@@ -149,7 +148,7 @@ impl Authentication for StubAuthentication {
         initiator_identity_handle: &Self::IdentityHandle,
         replier_identity_handle: &Self::IdentityHandle,
         serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeRequestOut<Self::HandshakeHandle>, ValidationResult> {
+    ) -> ValidationResult<BeginHandshakeRequestOut<Self::HandshakeHandle>> {
         if let Some(ref mut f) = self.begin_handshake_request_fn {
             f(
                 initiator_identity_handle,
@@ -157,7 +156,7 @@ impl Authentication for StubAuthentication {
                 serialized_local_participant_data,
             )
         } else {
-            Ok(BeginHandshakeRequestOut {
+            ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeRequestOut {
                 handshake_handle: 1,
                 handshake_message_token: HandshakeMessageToken::default(),
             })
@@ -170,7 +169,7 @@ impl Authentication for StubAuthentication {
         initiator_identity_handle: &Self::IdentityHandle,
         replier_identity_handle: &Self::IdentityHandle,
         serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeReplyOut<Self::HandshakeHandle>, ValidationResult> {
+    ) -> ValidationResult<BeginHandshakeReplyOut<Self::HandshakeHandle>> {
         if let Some(ref mut f) = self.begin_handshake_reply_fn {
             f(
                 handshake_message_in,
@@ -179,7 +178,7 @@ impl Authentication for StubAuthentication {
                 serialized_local_participant_data,
             )
         } else {
-            Ok(BeginHandshakeReplyOut {
+            ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeReplyOut {
                 handshake_handle: 1,
                 handshake_message_out: HandshakeMessageToken::default(),
             })
@@ -190,11 +189,11 @@ impl Authentication for StubAuthentication {
         &mut self,
         handshake_message_in: HandshakeMessageToken,
         handshake_handle: &Self::HandshakeHandle,
-    ) -> Result<HandshakeMessageToken, ValidationResult> {
+    ) -> ValidationResult<Option<HandshakeMessageToken>> {
         if let Some(ref mut f) = self.process_handshake_fn {
             f(handshake_message_in, handshake_handle)
         } else {
-            Ok(HandshakeMessageToken::default())
+            ValidationResult::ValidationOk(None)
         }
     }
 

@@ -1,12 +1,3 @@
-use super::{
-    builtin_constants::{TYPE_LOOKUP_REPLY_TOPIC_NAME, TYPE_LOOKUP_REQUEST_TOPIC_NAME},
-    builtin_publisher::BuiltinPublisher,
-    builtin_subscriber::BuiltinSubscriber,
-    topic_entity::{ContentFilteredTopicEntity, TopicEntity},
-    type_register::TypeRegister,
-    user_defined_publisher::PublisherEntity,
-    user_defined_subscriber::UserDefinedSubscriber,
-};
 use crate::{
     builtin_topics::{
         BuiltInTopicKey, DCPS_PARTICIPANT, DCPS_PARTICIPANT_MESSAGE,
@@ -16,10 +7,22 @@ use crate::{
         ParticipantBuiltinTopicData, TopicBuiltinTopicData,
     },
     dcps::{
+        builtin_topics::{MessageIdentity, ParticipantGenericMessage},
         channels::{mpsc::MpscSender, oneshot::OneshotSender},
         data_representation_builtin_endpoints::{
             discovered_reader_data::DiscoveredReaderData,
             discovered_writer_data::DiscoveredWriterData,
+            spdp_discovered_participant_data::SpdpDiscoveredParticipantData,
+        },
+        dcps_domain_participant::{
+            builtin_constants::{TYPE_LOOKUP_REPLY_TOPIC_NAME, TYPE_LOOKUP_REQUEST_TOPIC_NAME},
+            builtin_publisher::BuiltinPublisher,
+            builtin_subscriber::BuiltinSubscriber,
+            security_methods::RemoteParticipantSecurityHandles,
+            topic_entity::{ContentFilteredTopicEntity, TopicEntity},
+            type_register::TypeRegister,
+            user_defined_publisher::PublisherEntity,
+            user_defined_subscriber::UserDefinedSubscriber,
         },
         listeners::domain_participant_listener::ListenerMail,
         status_condition::DcpsStatusCondition,
@@ -34,8 +37,11 @@ use crate::{
         qos_policy::ReliabilityQosPolicyKind,
         time::{Duration, DurationKind, TIME_INVALID_NSEC, TIME_INVALID_SEC, Time},
     },
-    security::types::{
-        BuiltinEndpointSetExt, IdentityStatusToken, IdentityToken,
+    security::{
+        plugins::authentication::Authentication,
+        types::{
+            AuthRequestMessageToken, AuthenticatedPeerCredentialToken, BuiltinEndpointSetExt,
+            HandshakeMessageToken, IdentityStatusToken, IdentityToken,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_PROTECTED,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_KEY_REVISION_ENABLED,
         PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_PROTECTED,
@@ -46,6 +52,7 @@ use crate::{
         PARTICIPANT_SECURITY_OPT_ATTRIBUTES_FLAG_IS_ACCESS_PROTECTED,
         ParticipantSecurityAlgorithmInfo, ParticipantSecurityAttributesMaskExt,
         ParticipantSecurityConfig, ParticipantSecurityProtectionInfo, PermissionsToken,
+        },
     },
     transport::types::{GuidPrefix, Locator, USER_DEFINED_TOPIC},
     xtypes::dynamic_type::DynamicType,
@@ -57,14 +64,65 @@ use alloc::{
     vec::Vec,
 };
 
+/// Authentication phase for a discovered remote participant.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RemoteAuthPhase {
+    /// Not yet validated (or unauthenticated / disabled).
+    #[default]
+    Unvalidated,
+    /// `validate_remote_identity` returned `PendingRetry`.
+    PendingValidateRemote,
+    /// Waiting to call or retry `begin_handshake_request`.
+    PendingBeginHandshakeRequest,
+    /// Waiting for an incoming `HandshakeMessageToken` from the initiator.
+    WaitingForHandshakeRequest,
+    /// Initiator sent message 1 and is waiting for message 2.
+    WaitingHandshakeReply,
+    /// Handshake is in progress after sending a reply message.
+    HandshakeInProgress,
+    /// `begin_handshake_reply` returned `PendingRetry`.
+    PendingBeginHandshakeReply {
+        /// Pending incoming handshake token.
+        token: HandshakeMessageToken,
+        /// Message identity of the incoming request.
+        related_message_identity: MessageIdentity,
+    },
+    /// `process_handshake` returned `PendingRetry`.
+    PendingProcessHandshake {
+        /// Pending incoming handshake token.
+        token: HandshakeMessageToken,
+        /// Message identity of the incoming message.
+        related_message_identity: MessageIdentity,
+    },
+    /// Handshake completed successfully.
+    Authenticated,
+    /// Validation or handshake failed.
+    Failed,
+}
+
+/// Inline authentication state stored directly on [`DiscoveredParticipantInfo`].
+#[derive(Debug, Clone, Default)]
+pub struct RemoteAuthState {
+    pub phase: RemoteAuthPhase,
+    pub authenticated_peer_credential_token: Option<AuthenticatedPeerCredentialToken>,
+    pub remote_auth_request_token: Option<AuthRequestMessageToken>,
+    pub last_sent_handshake_message: Option<ParticipantGenericMessage>,
+    pub last_sent_message_identity: Option<MessageIdentity>,
+    pub last_received_handshake_seq: Option<i64>,
+    pub retry_at: Option<Time>,
+    pub retry_count: u32,
+}
+
 pub struct DiscoveredParticipantInfo {
     pub dds_participant_data: ParticipantBuiltinTopicData,
+    pub spdp_data: SpdpDiscoveredParticipantData,
     pub guid_prefix: GuidPrefix,
     pub default_unicast_locator_list: Vec<Locator>,
     pub default_multicast_locator_list: Vec<Locator>,
     pub lease_duration: Duration,
     pub last_communication_timestamp: Time,
     pub is_authenticated: bool,
+    pub auth: RemoteAuthState,
 }
 
 /// Represents a specific timed event that has expired or is scheduled to run.
@@ -126,15 +184,18 @@ pub enum TimedEvent {
     },
     /// Notify senders waiting on topic discovery whose deadlines expired.
     NotifyFindTopicSenders,
+    /// Retry or resend pending security authentication operations.
+    ProcessSecurityRetry,
 }
 
-#[allow(dead_code)]
 pub struct DcpsParticipantSecurityInfo {
     pub identity_token: IdentityToken,
     pub identity_status_token: Option<IdentityStatusToken>,
     pub permissions_token: PermissionsToken,
     pub participant_security_config: ParticipantSecurityConfig,
     pub algorithm_info: ParticipantSecurityAlgorithmInfo,
+    pub pending_auth_requests: Vec<(GuidPrefix, AuthRequestMessageToken)>,
+    pub next_auth_message_seq: i64,
 }
 
 pub struct DcpsDomainParticipant {
@@ -440,16 +501,30 @@ impl DcpsDomainParticipant {
             }
         }
 
+        for dp in &self.domain_participant.discovered_participant_list {
+            if let Some(retry_at) = dp.auth.retry_at {
+                let remaining = if retry_at > now {
+                    retry_at - now
+                } else {
+                    Duration::new(0, 0)
+                };
+                update(remaining, TimedEvent::ProcessSecurityRetry);
+            }
+        }
+
         (min_time, earliest_event)
     }
 
-    pub fn handle_timed_event(
+    pub fn handle_timed_event<Auth: Authentication>(
         &mut self,
         event: TimedEvent,
         now: Time,
         announcement_interval: Duration,
         domain_tag: &str,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        auth_plugin: Option<&mut Auth>,
+        local_identity_handle: Option<&Auth::IdentityHandle>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
     ) {
         match event {
             TimedEvent::AnnounceParticipant => {
@@ -458,6 +533,15 @@ impl DcpsDomainParticipant {
                     announcement_interval,
                     domain_tag.to_string(),
                     transport_participant,
+                );
+            }
+            TimedEvent::ProcessSecurityRetry => {
+                self.handle_security_retry(
+                    now,
+                    transport_participant,
+                    auth_plugin,
+                    local_identity_handle,
+                    remote_handles,
                 );
             }
             TimedEvent::RemoveStaleParticipant { handle } => {

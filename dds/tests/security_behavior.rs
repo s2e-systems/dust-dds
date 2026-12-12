@@ -34,9 +34,9 @@ use security_stubs::{StubAccessControl, StubAuthentication};
 fn create_participant_when_validate_local_identity_returns_error_should_fail() {
     let auth = StubAuthentication {
         validate_local_identity_fn: Some(Box::new(|_, _, _| {
-            Err(ValidationResult::ValidationFailed(
+            ValidationResult::ValidationFailed(
                 SecurityException::default(),
-            ))
+            )
         })),
         ..Default::default()
     };
@@ -260,7 +260,7 @@ fn when_allow_unauthenticated_false_non_secure_participant_is_rejected() {
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 1;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 1,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -348,7 +348,7 @@ fn when_allow_unauthenticated_false_incompatible_plugins_participant_is_rejected
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 1;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 1,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -385,7 +385,7 @@ fn when_allow_unauthenticated_false_incompatible_plugins_participant_is_rejected
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 2;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 2,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -446,7 +446,7 @@ fn when_allow_unauthenticated_false_compatible_participant_is_accepted() {
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 1;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 1,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -483,7 +483,7 @@ fn when_allow_unauthenticated_false_compatible_participant_is_accepted() {
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 2;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 2,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -553,7 +553,7 @@ fn when_allow_unauthenticated_true_non_secure_participant_is_accepted() {
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 1;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 1,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -634,7 +634,7 @@ fn when_allow_unauthenticated_true_incompatible_plugins_participant_is_accepted(
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 1;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 1,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -670,7 +670,7 @@ fn when_allow_unauthenticated_true_incompatible_plugins_participant_is_accepted(
         validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
             let mut prefix = candidate_guid.prefix();
             prefix[11] = 2;
-            Ok(
+            dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                 dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                     local_identity_handle: 2,
                     adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -937,7 +937,7 @@ fn when_allow_unauthenticated_false_incompatible_permissions_token_is_rejected()
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = guid_suffix;
-                Ok(
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                     dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                         local_identity_handle: guid_suffix as u32,
                         adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -987,7 +987,7 @@ fn when_allow_unauthenticated_false_incompatible_protection_info_is_rejected() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = guid_suffix;
-                Ok(
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                     dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                         local_identity_handle: guid_suffix as u32,
                         adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -1049,7 +1049,7 @@ fn when_allow_unauthenticated_false_incompatible_crypto_algorithms_is_rejected()
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = guid_suffix;
-                Ok(
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                     dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                         local_identity_handle: guid_suffix as u32,
                         adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -1098,7 +1098,7 @@ fn when_allow_unauthenticated_false_minor_version_difference_is_compatible() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = guid_suffix;
-                Ok(
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
                     dust_dds::security::plugins::authentication::ValidateLocalIdentityOut {
                         local_identity_handle: guid_suffix as u32,
                         adjusted_participant_guid: dust_dds::transport::types::Guid::new(
@@ -1145,4 +1145,656 @@ fn when_allow_unauthenticated_false_minor_version_difference_is_compatible() {
 
     assert_eq!(participant1.get_discovered_participants().unwrap().len(), 2);
     assert_eq!(participant2.get_discovered_participants().unwrap().len(), 2);
+}
+
+#[derive(Debug, PartialEq, dust_dds::infrastructure::type_support::DdsType)]
+struct SecurityBehaviorTestMsg {
+    id: i32,
+}
+
+#[test]
+fn handshake_three_message_authentication_completes_and_matches_endpoints() {
+    use dust_dds::security::{
+        plugins::authentication::{
+            BeginHandshakeReplyOut, BeginHandshakeRequestOut, ValidateLocalIdentityOut,
+            ValidateRemoteIdentityOut, ValidationResult,
+        },
+        types::{AuthRequestMessageToken, HandshakeMessageToken},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let p1_shared_secret_called = Arc::new(AtomicBool::new(false));
+    let p2_shared_secret_called = Arc::new(AtomicBool::new(false));
+    let p1_handshake_steps = Arc::new(AtomicUsize::new(0));
+    let p2_handshake_steps = Arc::new(AtomicUsize::new(0));
+
+    let participant1 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let p1_secret = p1_shared_secret_called.clone();
+        let p1_steps = p1_handshake_steps.clone();
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 101,
+                    local_auth_request_token: AuthRequestMessageToken(DataHolder {
+                        class_id: "DDS:Auth:PKI-DH:Req".to_string(),
+                        ..Default::default()
+                    }),
+                })
+            })),
+            begin_handshake_request_fn: Some(Box::new(move |_, _, local_data| {
+                assert!(!local_data.is_empty());
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeRequestOut {
+                    handshake_handle: 1001,
+                    handshake_message_token: HandshakeMessageToken(DataHolder {
+                        class_id: "HandshakeMsg1".to_string(),
+                        ..Default::default()
+                    }),
+                })
+            })),
+            process_handshake_fn: Some(Box::new({
+                let p1_steps = p1_steps.clone();
+                move |msg_in, _| {
+                    assert_eq!(msg_in.0.class_id, "HandshakeMsg2");
+                    p1_steps.fetch_add(1, Ordering::SeqCst);
+                    ValidationResult::ValidationOkFinalMessage(Some(HandshakeMessageToken(DataHolder {
+                        class_id: "HandshakeMsg3".to_string(),
+                        ..Default::default()
+                    })))
+                }
+            })),
+            get_shared_secret_fn: Some(Box::new(move |_| {
+                p1_secret.store(true, Ordering::SeqCst);
+                Ok(42)
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let participant2 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let p2_secret = p2_shared_secret_called.clone();
+        let p2_steps = p2_handshake_steps.clone();
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 202,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_reply_fn: Some(Box::new(move |msg_in, _, _, local_data| {
+                assert_eq!(msg_in.0.class_id, "HandshakeMsg1");
+                assert!(!local_data.is_empty());
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeReplyOut {
+                    handshake_handle: 2002,
+                    handshake_message_out: HandshakeMessageToken(DataHolder {
+                        class_id: "HandshakeMsg2".to_string(),
+                        ..Default::default()
+                    }),
+                })
+            })),
+            process_handshake_fn: Some(Box::new({
+                let p2_steps = p2_steps.clone();
+                move |msg_in, _| {
+                    assert_eq!(msg_in.0.class_id, "HandshakeMsg3");
+                    p2_steps.fetch_add(1, Ordering::SeqCst);
+                    ValidationResult::ValidationOk(None)
+                }
+            })),
+            get_shared_secret_fn: Some(Box::new(move |_| {
+                p2_secret.store(true, Ordering::SeqCst);
+                Ok(42)
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "HandshakeTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let publisher = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer = publisher
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "HandshakeTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let subscriber = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let reader = subscriber
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if p1_shared_secret_called.load(Ordering::SeqCst)
+            && p2_shared_secret_called.load(Ordering::SeqCst)
+            && writer.get_matched_subscriptions().unwrap().len() == 1
+            && reader.get_matched_publications().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!(
+                "3-message handshake / endpoint matching timed out: p1_secret={}, p2_secret={}, writer_matched={}, reader_matched={}",
+                p1_shared_secret_called.load(Ordering::SeqCst),
+                p2_shared_secret_called.load(Ordering::SeqCst),
+                writer.get_matched_subscriptions().unwrap().len(),
+                reader.get_matched_publications().unwrap().len(),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert!(p1_handshake_steps.load(Ordering::SeqCst) >= 1);
+    assert!(p2_handshake_steps.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn when_allow_unauthenticated_false_handshake_failure_rejects_participant() {
+    use dust_dds::security::{
+        plugins::authentication::{
+            BeginHandshakeRequestOut, ValidateLocalIdentityOut, ValidateRemoteIdentityOut,
+            ValidationResult,
+        },
+        plugins::types::SecurityException,
+        types::{AuthRequestMessageToken, HandshakeMessageToken},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let p1_failed = Arc::new(AtomicBool::new(false));
+
+    let participant1 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let p1_failed_clone = p1_failed.clone();
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 101,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_request_fn: Some(Box::new(move |_, _, _| {
+                p1_failed_clone.store(true, Ordering::SeqCst);
+                ValidationResult::ValidationFailed(SecurityException {
+                    message: "Handshake rejected".to_string(),
+                    code: 1,
+                    minor_code: 0,
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let _participant2 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 202,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_request_fn: Some(Box::new(|_, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeRequestOut {
+                    handshake_handle: 1,
+                    handshake_message_token: HandshakeMessageToken::default(),
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let start = Instant::now();
+    while !p1_failed.load(Ordering::SeqCst) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("begin_handshake_request was not invoked within timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn when_allow_unauthenticated_true_handshake_failure_falls_back_to_unauthenticated() {
+    use dust_dds::security::{
+        plugins::authentication::{ValidateLocalIdentityOut, ValidationResult},
+        plugins::types::SecurityException,
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let participant1 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: true,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationFailed(SecurityException {
+                    message: "Remote auth failed".to_string(),
+                    code: 1,
+                    minor_code: 0,
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let participant2 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: true,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "UnauthFallbackTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let publisher = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer = publisher
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "UnauthFallbackTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let subscriber = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let reader = subscriber
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if participant1.get_discovered_participants().unwrap().len() == 2
+            && writer.get_matched_subscriptions().unwrap().len() == 1
+            && reader.get_matched_publications().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Unauthenticated fallback matching timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 2);
+}
+
+#[test]
+fn handshake_pending_retry_recovers_and_authenticates() {
+    use dust_dds::security::{
+        plugins::authentication::{
+            ValidateLocalIdentityOut, ValidateRemoteIdentityOut, ValidationResult,
+        },
+        types::AuthRequestMessageToken,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let attempts = Arc::new(AtomicUsize::new(0));
+
+    let participant1 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let attempts_clone = attempts.clone();
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
+                if attempts_clone.fetch_add(1, Ordering::SeqCst) == 0 {
+                    ValidationResult::ValidationPendingRetry
+                } else {
+                    ValidationResult::ValidationOk(ValidateRemoteIdentityOut {
+                        remote_identity_handle: 101,
+                        local_auth_request_token: AuthRequestMessageToken::default(),
+                    })
+                }
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let participant2 = {
+        let sec_config = ParticipantSecurityConfig {
+            allow_unauthenticated_participants: false,
+            ..Default::default()
+        };
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(move |_| Ok(sec_config.clone()))),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "RetryTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let publisher = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer = publisher
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "RetryTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let subscriber = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let reader = subscriber
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if attempts.load(Ordering::SeqCst) >= 2
+            && writer.get_matched_subscriptions().unwrap().len() == 1
+            && reader.get_matched_publications().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("PendingRetry recovery timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert!(attempts.load(Ordering::SeqCst) >= 2);
 }
