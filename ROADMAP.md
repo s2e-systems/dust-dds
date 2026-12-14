@@ -14,7 +14,6 @@
 ### Planned Items
 
 - [ ] DDS Security (open-source behavior + *commercial plugin*)
-- [ ] Add `ReadCondition`, `QueryCondition`, `GuardCondition`, and `MultiTopic` support
 - [ ] No runtime dynamic memory allocation
 - [ ] ROS 2 `rmw` binding
 - [ ] Tooling for monitoring and debugging
