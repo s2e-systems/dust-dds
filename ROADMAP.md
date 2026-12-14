@@ -13,21 +13,12 @@
 ---
 ### Planned Items
 
-- [ ] No memory allocation
-- [ ] TSN transport *(commercial offering)*
-- [ ] ROS 2 `rmw` binding
-- [ ] DDS Security (open-source behavior + commercial plugin)
-- [ ] Ports to other operating systems (e.g., QNX)
-
-### DDS Feature Completion
-
-- [ ] Complete remaining DDS 1.4 API surface and unimplemented methods
+- [ ] DDS Security (open-source behavior + *commercial plugin*)
 - [ ] Add `ReadCondition`, `QueryCondition`, `GuardCondition`, and `MultiTopic` support
-- [ ] Complete remaining QoS policies and enforcement (e.g., `Presentation`, `Ownership` / `OwnershipStrength`, `TimeBasedFilter`, `DestinationOrder`, `WriterDataLifecycle`, `ReaderDataLifecycle`, `DurabilityService`, `Transient` / `Persistent` durability)
-- [ ] Full DDS-XTypes compliance:
-  - [ ] Complete `TypeKind` coverage (`alias`, `bitset`, `map`, `char16`, `string16`, strongly connected components)
-  - [ ] Finish `DynamicType` and `DynamicData` serialization/deserialization
-  - [ ] Complete `TypeLookup` built-in service and type consistency enforcement
-- [ ] Complete DDS-RTPS 2.5 protocol alignment and edge-case handling
+- [ ] No runtime dynamic memory allocation
+- [ ] ROS 2 `rmw` binding
+- [ ] Tooling for monitoring and debugging
+- [ ] TSN transport *(commercial offering)*
+- [ ] Ports to other operating systems (e.g., QNX) *on request*
 
 
