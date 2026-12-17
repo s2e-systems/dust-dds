@@ -54,9 +54,7 @@ pub struct StubAuthentication {
         >,
     >,
     pub begin_handshake_request_fn: Option<
-        Box<
-            dyn FnMut(&u32, &u32, &[u8]) -> ValidationResult<BeginHandshakeRequestOut<u64>> + Send,
-        >,
+        Box<dyn FnMut(&u32, &u32, &[u8]) -> ValidationResult<BeginHandshakeRequestOut<u64>> + Send>,
     >,
     pub begin_handshake_reply_fn: Option<
         Box<

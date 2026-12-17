@@ -34,9 +34,7 @@ use security_stubs::{StubAccessControl, StubAuthentication};
 fn create_participant_when_validate_local_identity_returns_error_should_fail() {
     let auth = StubAuthentication {
         validate_local_identity_fn: Some(Box::new(|_, _, _| {
-            ValidationResult::ValidationFailed(
-                SecurityException::default(),
-            )
+            ValidationResult::ValidationFailed(SecurityException::default())
         })),
         ..Default::default()
     };
@@ -1188,13 +1186,15 @@ fn handshake_three_message_authentication_completes_and_matches_endpoints() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 1;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 1,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 1,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
                 ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
@@ -1220,10 +1220,12 @@ fn handshake_three_message_authentication_completes_and_matches_endpoints() {
                 move |msg_in, _| {
                     assert_eq!(msg_in.0.class_id, "HandshakeMsg2");
                     p1_steps.fetch_add(1, Ordering::SeqCst);
-                    ValidationResult::ValidationOkFinalMessage(Some(HandshakeMessageToken(DataHolder {
-                        class_id: "HandshakeMsg3".to_string(),
-                        ..Default::default()
-                    })))
+                    ValidationResult::ValidationOkFinalMessage(Some(HandshakeMessageToken(
+                        DataHolder {
+                            class_id: "HandshakeMsg3".to_string(),
+                            ..Default::default()
+                        },
+                    )))
                 }
             })),
             get_shared_secret_fn: Some(Box::new(move |_| {
@@ -1258,13 +1260,15 @@ fn handshake_three_message_authentication_completes_and_matches_endpoints() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 2;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 2,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 2,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
                 ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
@@ -1408,13 +1412,15 @@ fn when_allow_unauthenticated_false_handshake_failure_rejects_participant() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 1;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 1,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 1,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
                 ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
@@ -1456,13 +1462,15 @@ fn when_allow_unauthenticated_false_handshake_failure_rejects_participant() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 2;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 2,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 2,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
                 ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
@@ -1523,13 +1531,15 @@ fn when_allow_unauthenticated_true_handshake_failure_falls_back_to_unauthenticat
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 1;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 1,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 1,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
                 ValidationResult::ValidationFailed(SecurityException {
@@ -1564,13 +1574,15 @@ fn when_allow_unauthenticated_true_handshake_failure_falls_back_to_unauthenticat
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 2;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 2,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 2,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             ..Default::default()
         };
@@ -1675,13 +1687,15 @@ fn handshake_pending_retry_recovers_and_authenticates() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 1;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 1,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 1,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             validate_remote_identity_fn: Some(Box::new(move |_, _, _, _| {
                 if attempts_clone.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -1719,13 +1733,15 @@ fn handshake_pending_retry_recovers_and_authenticates() {
             validate_local_identity_fn: Some(Box::new(move |_, _, candidate_guid| {
                 let mut prefix = candidate_guid.prefix();
                 prefix[11] = 2;
-                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(ValidateLocalIdentityOut {
-                    local_identity_handle: 2,
-                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
-                        prefix,
-                        candidate_guid.entity_id(),
-                    ),
-                })
+                dust_dds::security::plugins::authentication::ValidationResult::ValidationOk(
+                    ValidateLocalIdentityOut {
+                        local_identity_handle: 2,
+                        adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                            prefix,
+                            candidate_guid.entity_id(),
+                        ),
+                    },
+                )
             })),
             ..Default::default()
         };

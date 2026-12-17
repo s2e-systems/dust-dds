@@ -661,7 +661,9 @@ impl DcpsDomainParticipant {
         }
     }
 
-    pub fn process_builtin_cache_changes<Auth: crate::security::plugins::authentication::Authentication>(
+    pub fn process_builtin_cache_changes<
+        Auth: crate::security::plugins::authentication::Authentication,
+    >(
         &mut self,
         reception_timestamp: Time,
         domain_tag: String,

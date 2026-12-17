@@ -81,7 +81,6 @@ use crate::{
         types::{DurabilityKind, PROTOCOLVERSION, ReliabilityKind, VENDOR_ID_S2E},
     },
     security::{
-        plugins::authentication::Authentication,
         builtin_constants::{
             ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
             ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
@@ -96,6 +95,7 @@ use crate::{
             ENTITYID_TL_SVC_REPLY_SECURE_READER, ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
             ENTITYID_TL_SVC_REQ_SECURE_READER, ENTITYID_TL_SVC_REQ_SECURE_WRITER,
         },
+        plugins::authentication::Authentication,
         types::{
             BuiltinEndpointSetExt, PARTICIPANT_SECURITY_ATTRIBUTES_INFO_DEFAULT,
             ParticipantSecurityProtectionInfo,
@@ -3114,9 +3114,7 @@ impl DcpsDomainParticipant {
                 p.lease_duration = discovered_participant_data.lease_duration;
                 p.last_communication_timestamp = now;
 
-                if should_start_auth
-                    && !was_authenticated
-                    && phase == RemoteAuthPhase::Unvalidated
+                if should_start_auth && !was_authenticated && phase == RemoteAuthPhase::Unvalidated
                 {
                     self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
                     if let (Some(auth_plugin), Some(local_identity_handle)) =

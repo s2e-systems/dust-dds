@@ -186,10 +186,10 @@ impl DcpsDomainParticipant {
         now: Time,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
     ) {
-        let allow_unauth = self
-            .security_info
-            .as_ref()
-            .is_some_and(|s| s.participant_security_config.allow_unauthenticated_participants);
+        let allow_unauth = self.security_info.as_ref().is_some_and(|s| {
+            s.participant_security_config
+                .allow_unauthenticated_participants
+        });
         if allow_unauth {
             let spdp_data = if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
                 p.auth.phase = RemoteAuthPhase::Failed;
@@ -385,7 +385,8 @@ impl DcpsDomainParticipant {
                     p.auth.retry_at = Some(now + AUTH_RETRY_INTERVAL);
                 }
             }
-            ValidationResult::ValidationPendingHandshakeRequest(_) | ValidationResult::ValidationFailed(_) => {
+            ValidationResult::ValidationPendingHandshakeRequest(_)
+            | ValidationResult::ValidationFailed(_) => {
                 self.fail_remote_authentication(remote_guid, now, remote_handles);
             }
         }
@@ -473,12 +474,14 @@ impl DcpsDomainParticipant {
                     p.auth.retry_at = Some(now + AUTH_RETRY_INTERVAL);
                 }
             }
-            ValidationResult::ValidationPendingHandshakeRequest(_) | ValidationResult::ValidationFailed(_) => {
+            ValidationResult::ValidationPendingHandshakeRequest(_)
+            | ValidationResult::ValidationFailed(_) => {
                 self.fail_remote_authentication(remote_guid, now, remote_handles);
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_process_handshake<Auth: Authentication>(
         &mut self,
         remote_guid: Guid,
@@ -535,7 +538,8 @@ impl DcpsDomainParticipant {
                 }
                 self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
             }
-            ValidationResult::ValidationOk(_) | ValidationResult::ValidationOkFinalMessage(None) => {
+            ValidationResult::ValidationOk(_)
+            | ValidationResult::ValidationOkFinalMessage(None) => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
                     p.auth.last_sent_handshake_message = None;
                     p.auth.last_sent_message_identity = None;
@@ -699,13 +703,9 @@ impl DcpsDomainParticipant {
                             }
                             RemoteAuthPhase::WaitingHandshakeReply
                             | RemoteAuthPhase::HandshakeInProgress => {
-                                if p.auth
-                                    .last_sent_message_identity
-                                    .as_ref()
-                                    .is_some_and(|expected| {
-                                        expected != &msg.related_message_identity
-                                    })
-                                {
+                                if p.auth.last_sent_message_identity.as_ref().is_some_and(
+                                    |expected| expected != &msg.related_message_identity,
+                                ) {
                                     HandshakeAction::Ignore
                                 } else {
                                     p.auth.last_received_handshake_seq =
