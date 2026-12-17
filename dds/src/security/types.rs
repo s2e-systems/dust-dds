@@ -275,11 +275,10 @@ pub const CBIT_AES256_GCM: CryptoAlgorithmBit = 1 << 1;
 fn parse_class_id(s: &str) -> (&str, &str) {
     if let Some((class, version)) = s.rsplit_once(':') {
         let mut parts = version.split('.');
-        if let Some(major) = parts.next()
-            && !major.is_empty()
-            && major.bytes().all(|b| b.is_ascii_digit())
-        {
-            return (class, major);
+        if let Some(major) = parts.next() {
+            if !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit()) {
+                return (class, major);
+            }
         }
     }
     (s, "1")
