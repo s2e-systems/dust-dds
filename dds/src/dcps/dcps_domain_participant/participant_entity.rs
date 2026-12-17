@@ -515,6 +515,7 @@ impl DcpsDomainParticipant {
         (min_time, earliest_event)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_timed_event<Auth: Authentication>(
         &mut self,
         event: TimedEvent,

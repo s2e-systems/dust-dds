@@ -2945,6 +2945,7 @@ impl DcpsDomainParticipant {
             .is_compatible_with(&remote_symmetric_cipher)
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,
