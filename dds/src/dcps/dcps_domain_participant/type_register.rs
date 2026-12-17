@@ -1,8 +1,11 @@
-use crate::xtypes::{
-    dynamic_type::DynamicType,
-    type_object::{
-        CompleteTypeObject, MinimalTypeObject, TypeIdentifier, TypeIdentifierWithSize,
-        TypeInformation, TypeObject,
+use crate::{
+    infrastructure::instance::InstanceHandle,
+    xtypes::{
+        dynamic_type::DynamicType,
+        type_object::{
+            CompleteTypeObject, MinimalTypeObject, TypeIdentifier, TypeIdentifierWithSize,
+            TypeInformation, TypeObject,
+        },
     },
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -18,7 +21,10 @@ pub struct RegisteredType {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeLookupPendingState {
-    PendingDependencies(TypeIdentifier),
+    PendingDependencies {
+        type_id: TypeIdentifier,
+        target_participant: InstanceHandle,
+    },
     PendingTypes(Vec<TypeIdentifier>),
 }
 
@@ -280,9 +286,12 @@ impl TypeRegister {
         }
     }
 
-    pub fn get_pending_dependencies_type_id(&self) -> Option<TypeIdentifier> {
+    pub fn get_pending_dependencies_type_id(&self) -> Option<(TypeIdentifier, InstanceHandle)> {
         self.pending_lookups.iter().find_map(|p| match p {
-            TypeLookupPendingState::PendingDependencies(id) => Some(id.clone()),
+            TypeLookupPendingState::PendingDependencies {
+                type_id,
+                target_participant,
+            } => Some((type_id.clone(), *target_participant)),
             _ => None,
         })
     }
@@ -290,7 +299,10 @@ impl TypeRegister {
     /// Pending lookups management
     pub fn is_dependencies_lookup_pending(&self, type_id: &TypeIdentifier) -> bool {
         self.pending_lookups.iter().any(|p| match p {
-            TypeLookupPendingState::PendingDependencies(id) => id == type_id,
+            TypeLookupPendingState::PendingDependencies {
+                type_id: pending_id,
+                ..
+            } => pending_id == type_id,
             _ => false,
         })
     }
@@ -304,10 +316,17 @@ impl TypeRegister {
         })
     }
 
-    pub fn add_pending_dependencies_lookup(&mut self, type_id: TypeIdentifier) {
+    pub fn add_pending_dependencies_lookup(
+        &mut self,
+        type_id: TypeIdentifier,
+        target_participant: InstanceHandle,
+    ) {
         if !self.is_dependencies_lookup_pending(&type_id) {
             self.pending_lookups
-                .push(TypeLookupPendingState::PendingDependencies(type_id));
+                .push(TypeLookupPendingState::PendingDependencies {
+                    type_id,
+                    target_participant,
+                });
         }
     }
 
@@ -318,7 +337,10 @@ impl TypeRegister {
 
     pub fn remove_pending_dependencies_lookup(&mut self, type_id: &TypeIdentifier) {
         self.pending_lookups.retain(|p| match p {
-            TypeLookupPendingState::PendingDependencies(id) => id != type_id,
+            TypeLookupPendingState::PendingDependencies {
+                type_id: pending_id,
+                ..
+            } => pending_id != type_id,
             _ => true,
         });
     }
@@ -509,6 +531,41 @@ mod tests {
         );
         assert!(register.is_type_resolved(&main_id));
         assert!(register.get_unresolved_type_ids(&main_id).is_empty());
+    }
+
+    #[test]
+    fn pending_dependencies_preserves_target_participant() {
+        let mut register = TypeRegister::new();
+        let type_id = TypeIdentifier::EkComplete {
+            equivalence_hash: [7; 14],
+        };
+        let remote_participant = InstanceHandle::new([
+            0x01, 0x0f, 0x47, 0x52, 0x9f, 0x9a, 0x94, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0xc1,
+        ]);
+
+        assert_eq!(register.get_pending_dependencies_type_id(), None);
+        assert!(!register.is_dependencies_lookup_pending(&type_id));
+
+        register.add_pending_dependencies_lookup(type_id.clone(), remote_participant);
+
+        assert!(register.is_dependencies_lookup_pending(&type_id));
+        assert_eq!(
+            register.get_pending_dependencies_type_id(),
+            Some((type_id.clone(), remote_participant))
+        );
+
+        // Adding the same type_id again keeps the original target participant.
+        let other_participant = InstanceHandle::new([0xaa; 16]);
+        register.add_pending_dependencies_lookup(type_id.clone(), other_participant);
+        assert_eq!(
+            register.get_pending_dependencies_type_id(),
+            Some((type_id.clone(), remote_participant))
+        );
+
+        register.remove_pending_dependencies_lookup(&type_id);
+        assert_eq!(register.get_pending_dependencies_type_id(), None);
+        assert!(!register.is_dependencies_lookup_pending(&type_id));
     }
 
     #[derive(Debug, PartialEq, TypeSupport)]

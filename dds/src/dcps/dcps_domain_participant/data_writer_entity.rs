@@ -7,8 +7,8 @@ use crate::{
         instance::InstanceHandle,
         qos::DataWriterQos,
         qos_policy::{
-            DataRepresentationQosPolicy, HistoryQosPolicyKind, Length, XCDR_DATA_REPRESENTATION,
-            XCDR2_DATA_REPRESENTATION,
+            DataRepresentationQosPolicy, HistoryQosPolicyKind, Length, ReliabilityQosPolicyKind,
+            XCDR_DATA_REPRESENTATION, XCDR2_DATA_REPRESENTATION,
         },
         status::OfferedIncompatibleQosStatus,
         time::{Duration, DurationKind, Time},
@@ -127,8 +127,26 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
                 .registered_instance_info
                 .iter()
                 .fold(0, |acc, x| acc + x.samples.len());
+            let will_evict = match self.qos.history.kind {
+                HistoryQosPolicyKind::KeepLast(depth) => self
+                    .registered_instance_info
+                    .iter()
+                    .find(|x| x.instance_handle == sample_instance_handle)
+                    .and_then(|s| {
+                        if s.samples.len() >= depth as usize {
+                            s.samples.front().copied()
+                        } else {
+                            None
+                        }
+                    })
+                    .is_some_and(|oldest_sn| {
+                        self.qos.reliability.kind != ReliabilityQosPolicyKind::Reliable
+                            || self.transport_writer.is_change_acknowledged(oldest_sn)
+                    }),
+                HistoryQosPolicyKind::KeepAll => false,
+            };
 
-            if total_samples >= max_samples as usize {
+            if total_samples.saturating_sub(usize::from(will_evict)) >= max_samples as usize {
                 return Err(DdsError::OutOfResources);
             }
         }
@@ -184,14 +202,29 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
             }
         }
 
-        instance_info.samples.push_back(change.sequence_number);
-
         if let DurationKind::Finite(lifespan_duration) = self.qos.lifespan.duration {
             let duration_until_expired = sample_timestamp - now + lifespan_duration;
             if duration_until_expired <= Duration::new(0, 0) {
                 return Ok(());
             }
         }
+
+        if let HistoryQosPolicyKind::KeepLast(depth) = self.qos.history.kind {
+            while instance_info.samples.len() >= depth as usize {
+                let Some(&oldest_seq_num) = instance_info.samples.front() else {
+                    break;
+                };
+                if self.qos.reliability.kind == ReliabilityQosPolicyKind::Reliable
+                    && !self.transport_writer.is_change_acknowledged(oldest_seq_num)
+                {
+                    break;
+                }
+                instance_info.samples.pop_front();
+                self.transport_writer.remove_change(oldest_seq_num);
+            }
+        }
+
+        instance_info.samples.push_back(change.sequence_number);
 
         self.transport_writer.add_change(change);
 
