@@ -271,7 +271,7 @@ impl RtpsWriterProxy {
     }
 
     pub fn write_message(&mut self, reader_guid: &Guid, transport: &mut impl RtpsParticipant) {
-        if self.must_send_acknacks() || !self.missing_changes().count() == 0 {
+        if self.must_send_acknacks() || self.missing_changes().count() != 0 {
             self.set_must_send_acknacks(false);
             self.increment_acknack_count();
 
