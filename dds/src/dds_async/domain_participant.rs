@@ -15,9 +15,9 @@ use crate::{
             GetDefaultSubscriberQosMail, GetDefaultTopicQosMail, GetDiscoveredParticipantDataMail,
             GetDiscoveredParticipantsMail, GetDiscoveredTopicDataMail, GetDiscoveredTopicsMail,
             GetParticipantQosMail, IgnoreParticipantMail, IgnorePublicationMail,
-            IgnoreSubscriptionMail, LookupTopicdescriptionMail, SetDefaultPublisherQosMail,
-            SetDefaultSubscriberQosMail, SetDefaultTopicQosMail, SetParticipantListenerMail,
-            SetParticipantQosMail,
+            IgnoreSubscriptionMail, IgnoreTopicMail, LookupTopicdescriptionMail,
+            SetDefaultPublisherQosMail, SetDefaultSubscriberQosMail, SetDefaultTopicQosMail,
+            SetParticipantListenerMail, SetParticipantQosMail,
         },
         listeners::{
             domain_participant_listener::DcpsDomainParticipantListener,
@@ -341,7 +341,12 @@ impl DomainParticipantAsync {
     /// Async version of [`ignore_topic`](crate::domain::domain_participant::DomainParticipant::ignore_topic).
     #[tracing::instrument(skip(self))]
     pub async fn ignore_topic(&self, handle: InstanceHandle) -> DdsResult<()> {
-        todo!()
+        self.dcps_sender
+            .execute(IgnoreTopicMail {
+                participant_handle: self.handle,
+                handle,
+            })
+            .await
     }
 
     /// Async version of [`ignore_publication`](crate::domain::domain_participant::DomainParticipant::ignore_publication).

@@ -498,13 +498,49 @@ impl DcpsDomainParticipant {
         Ok(())
     }
 
+    /// Ignore topic with the specified [`handle`](InstanceHandle).
     #[tracing::instrument(skip(self))]
-    pub fn ignore_publication(&mut self, handle: &InstanceHandle) -> DdsResult<()> {
+    pub fn ignore_topic(&mut self, handle: &InstanceHandle, now: Time) -> DdsResult<()> {
         if !self.domain_participant.enabled {
             return Err(DdsError::NotEnabled);
         }
 
-        self.domain_participant.ignored_publications.insert(*handle);
+        if !self.domain_participant.ignored_topics.insert(*handle) {
+            return Ok(());
+        }
+
+        let topic_name = self
+            .domain_participant
+            .discovered_topic_list
+            .iter()
+            .find(|t| &t.key().value == handle.as_ref())
+            .map(|t| t.name().to_string())
+            .or_else(|| {
+                self.domain_participant
+                    .locally_created_topic_list
+                    .iter()
+                    .find(|t| &t.instance_handle == handle)
+                    .map(|t| t.topic_name.to_string())
+            });
+
+        if let Some(topic_name) = topic_name {
+            self.remove_discovered_topic_endpoints(&topic_name, now);
+        }
+
+        Ok(())
+    }
+
+    #[tracing::instrument(skip(self))]
+    pub fn ignore_publication(&mut self, handle: &InstanceHandle, now: Time) -> DdsResult<()> {
+        if !self.domain_participant.enabled {
+            return Err(DdsError::NotEnabled);
+        }
+
+        if !self.domain_participant.ignored_publications.insert(*handle) {
+            return Ok(());
+        }
+
+        self.remove_discovered_publication(handle, now);
         Ok(())
     }
 
@@ -514,9 +550,15 @@ impl DcpsDomainParticipant {
             return Err(DdsError::NotEnabled);
         }
 
-        self.domain_participant
+        if !self
+            .domain_participant
             .ignored_subscriptions
-            .insert(*handle);
+            .insert(*handle)
+        {
+            return Ok(());
+        }
+
+        self.remove_discovered_subscription(handle);
         Ok(())
     }
 
@@ -637,6 +679,12 @@ impl DcpsDomainParticipant {
             .domain_participant
             .discovered_topic_list
             .iter()
+            .filter(|x| {
+                !self
+                    .domain_participant
+                    .ignored_topics
+                    .contains(&InstanceHandle::new(x.key().value))
+            })
             .map(|x| InstanceHandle::new(x.key().value))
             .collect())
     }
