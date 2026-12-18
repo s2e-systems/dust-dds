@@ -793,7 +793,7 @@ impl DomainParticipantEntity {
         }
         self.discovered_topic_list
             .iter()
-            .find(|x| &x.key().value == topic_handle.as_ref())
+            .find(|x| &x.key().value == topic_handle.as_ref() && !self.is_topic_ignored(x.name()))
     }
 
     pub fn find_topic(
@@ -812,9 +812,7 @@ impl DomainParticipantEntity {
                 .iter()
                 .find(|&discovered_topic_data| {
                     discovered_topic_data.name() == topic_name
-                        && !self
-                            .ignored_topics
-                            .contains(&InstanceHandle::new(discovered_topic_data.key().value))
+                        && !self.is_topic_ignored(discovered_topic_data.name())
                 })
         {
             let qos = TopicQos {

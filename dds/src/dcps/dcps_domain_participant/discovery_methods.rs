@@ -2787,17 +2787,17 @@ impl DcpsDomainParticipant {
             return;
         }
         for topic in &self.domain_participant.locally_created_topic_list {
+            if self
+                .domain_participant
+                .is_topic_ignored(topic.topic_name.as_ref())
+            {
+                continue;
+            }
             for discovered_topic in
                 self.domain_participant
                     .discovered_topic_list
                     .iter()
-                    .filter(|t| {
-                        t.name.value.as_str() == topic.topic_name.as_ref()
-                            && !self
-                                .domain_participant
-                                .ignored_topics
-                                .contains(&InstanceHandle::new(t.key().value))
-                    })
+                    .filter(|t| t.name.value.as_str() == topic.topic_name.as_ref())
             {
                 if let Some(discovered_type_information) = &discovered_topic.type_information {
                     let Some(target_participant) = self

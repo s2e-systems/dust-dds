@@ -679,12 +679,7 @@ impl DcpsDomainParticipant {
             .domain_participant
             .discovered_topic_list
             .iter()
-            .filter(|x| {
-                !self
-                    .domain_participant
-                    .ignored_topics
-                    .contains(&InstanceHandle::new(x.key().value))
-            })
+            .filter(|x| !self.domain_participant.is_topic_ignored(x.name()))
             .map(|x| InstanceHandle::new(x.key().value))
             .collect())
     }
