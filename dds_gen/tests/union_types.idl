@@ -40,3 +40,37 @@ union MutableUnion switch(uint8) {
     case 2:
         uint8 z;
 };
+
+enum ShadowKind { ONE, TWO };
+module shadow {
+    typedef long ShadowKind;
+    union Number switch (ShadowKind) {
+        case 1: long value;
+    };
+};
+module types {
+    enum Kind { FIRST, SECOND, THIRD };
+};
+
+module consumer {
+    union Value switch (::types::Kind) {
+        case ::types::FIRST: int32 first;
+        case ::types::SECOND: int32 second;
+        case ::types::THIRD: int32 third;
+    };
+    enum LocalKind { ALPHA, BETA };
+    union LocalValue switch (LocalKind) {
+        case ALPHA: int32 alpha;
+        case BETA: int32 beta;
+    };
+    typedef LocalKind KindAlias;
+    const LocalKind SELECT = ALPHA;
+    union AliasedValue switch (KindAlias) {
+        case SELECT: int32 alpha;
+        default: int32 other;
+    };
+    union MultipleLabels switch (LocalKind) {
+        case ALPHA:
+        case BETA: int32 both;
+    };
+};
