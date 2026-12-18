@@ -124,7 +124,7 @@ impl DcpsParticipantFactory {
         timer: &Timer,
         clock: &Clock,
         spawner: &Spawner,
-        mut security: Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
+        security: Option<DdsSecurityPlugins<Auth, Access, Crypto>>,
     ) -> DdsResult<(InstanceHandle, DcpsSender)> {
         let domain_participant_qos = match qos {
             QosKind::Default => self.default_participant_qos.clone(),
@@ -137,18 +137,22 @@ impl DcpsParticipantFactory {
 
         let candidate_participant_guid = transport_participant.guid();
 
-        let (guid, security_info) = if let Some(security) = security.as_mut() {
+        let (guid, security_info, mut security, local_identity_handle) = if let Some(mut security) =
+            security
+        {
             let ValidateLocalIdentityOut {
                 local_identity_handle,
                 adjusted_participant_guid,
-            } = security
-                .authentication_plugin
-                .validate_local_identity(
-                    domain_id,
-                    &domain_participant_qos,
-                    candidate_participant_guid,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+            } = match security.authentication_plugin.validate_local_identity(
+                domain_id,
+                &domain_participant_qos,
+                candidate_participant_guid,
+            ) {
+                crate::security::plugins::authentication::ValidationResult::ValidationOk(out) => {
+                    out
+                }
+                _ => return Err(DdsError::NotAllowedBySecurity),
+            };
 
             let permissions_handle = security
                 .access_control_plugin
@@ -198,7 +202,7 @@ impl DcpsParticipantFactory {
                 .get_participant_security_config(&permissions_handle)
                 .map_err(|_| DdsError::NotAllowedBySecurity)?;
 
-            let participant_security_algorithm_info = security
+            let auth_algorithm_info = security
                 .authentication_plugin
                 .set_participant_security_config(
                     &local_identity_handle,
@@ -208,7 +212,7 @@ impl DcpsParticipantFactory {
 
             let RegisterLocalParticipantOut {
                 participant_crypto_handle: _,
-                adjusted_algorithm_info,
+                adjusted_algorithm_info: crypto_algorithm_info,
             } = security
                 .cryptographic_plugin
                 .register_local_participant(
@@ -221,6 +225,12 @@ impl DcpsParticipantFactory {
                 )
                 .map_err(|_| DdsError::NotAllowedBySecurity)?;
 
+            let algorithm_info = crate::security::types::ParticipantSecurityAlgorithmInfo {
+                digital_signature: auth_algorithm_info.digital_signature,
+                key_establishment: auth_algorithm_info.key_establishment,
+                symmetric_cipher: crypto_algorithm_info.symmetric_cipher,
+            };
+
             (
                 adjusted_participant_guid,
                 Some(DcpsParticipantSecurityInfo {
@@ -228,12 +238,15 @@ impl DcpsParticipantFactory {
                     identity_status_token,
                     permissions_token,
                     participant_security_config,
-                    participant_security_algorithm_info,
-                    adjusted_algorithm_info,
+                    algorithm_info,
+                    pending_auth_requests: Vec::new(),
+                    next_auth_message_seq: 1,
                 }),
+                Some(security),
+                Some(local_identity_handle),
             )
         } else {
-            (candidate_participant_guid, None)
+            (candidate_participant_guid, None, None, None)
         };
 
         let guid_prefix = guid.prefix();
@@ -505,7 +518,7 @@ impl DcpsParticipantFactory {
         let spawner_clone = spawner.clone();
 
         let task_handle = spawner.spawn(async move {
-            let _security = security;
+            let mut remote_auth_handles = Vec::new();
             let span = tracing::trace_span!("dds_participant_loop");
             let _enter = span.enter();
             while run_loop_clone.load(core::sync::atomic::Ordering::Relaxed) {
@@ -544,6 +557,9 @@ impl DcpsParticipantFactory {
                             participant_announcement_interval.into(),
                             &domain_tag,
                             &mut transport_participant,
+                            security.as_mut().map(|s| &mut s.authentication_plugin),
+                            local_identity_handle.as_ref(),
+                            &mut remote_auth_handles,
                         );
                     }
                     Either3::C(data) => {
@@ -553,6 +569,9 @@ impl DcpsParticipantFactory {
                             now,
                             domain_tag.clone(),
                             &mut transport_participant,
+                            security.as_mut().map(|s| &mut s.authentication_plugin),
+                            local_identity_handle.as_ref(),
+                            &mut remote_auth_handles,
                         );
                         dcps_participant.notify_find_topic_senders(now);
                         dcps_participant.process_user_defined_received_cache_changes(now);

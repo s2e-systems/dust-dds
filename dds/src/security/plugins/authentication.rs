@@ -9,19 +9,22 @@ use crate::{
     transport::types::Guid,
 };
 
-/// Outcome of validation operations as defined in Table 30 of Section 9.3.1 of the DDS Security specification (excluding `VALIDATION_OK` which maps to [`Ok`]).
+/// Outcome of validation and handshake operations as defined in Table 30 of
+/// Section 9.3.1 of the DDS Security specification.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum ValidationResult {
-    /// Indicates the validation has failed.
+pub enum ValidationResult<T> {
+    /// Validation succeeded (`VALIDATION_OK`).
+    ValidationOk(T),
+    /// Validation failed (`VALIDATION_FAILED`).
     ValidationFailed(SecurityException),
-    /// Indicates that validation is still proceeding. The operation shall be retried at a later point in time.
+    /// Validation is still proceeding and should be retried later (`VALIDATION_PENDING_RETRY`).
     ValidationPendingRetry,
-    /// Indicates that validation of the submitted IdentityToken requires sending a handshake message.
-    ValidationPendingHandshakeRequest,
-    /// Indicates that validation is still pending. The DDS Implementation shall wait for a message on the BuiltinParticipantMessageReader.
-    ValidationPendingHandshakeMessage,
-    /// Indicates that validation has succeeded but the DDS Implementation shall send a final message.
-    ValidationOkFinalMessage,
+    /// Validation requires initiating a handshake (`VALIDATION_PENDING_HANDSHAKE_REQUEST`).
+    ValidationPendingHandshakeRequest(T),
+    /// Validation is waiting for or requires sending a handshake message (`VALIDATION_PENDING_HANDSHAKE_MESSAGE`).
+    ValidationPendingHandshakeMessage(T),
+    /// Validation succeeded and a final handshake message must be sent (`VALIDATION_OK_FINAL_MESSAGE`).
+    ValidationOkFinalMessage(T),
 }
 
 /// Output parameters for [`Authentication::validate_local_identity`].
@@ -109,7 +112,7 @@ pub trait Authentication: Send + 'static {
         domain_id: DomainId,
         participant_qos: &DomainParticipantQos,
         candidate_participant_guid: Guid,
-    ) -> Result<ValidateLocalIdentityOut<Self::IdentityHandle>, ValidationResult>;
+    ) -> ValidationResult<ValidateLocalIdentityOut<Self::IdentityHandle>>;
 
     /// Initiates the process of validating the identity of the discovered remote `DomainParticipant`,
     /// represented as an [`IdentityToken`] object.
@@ -162,7 +165,7 @@ pub trait Authentication: Send + 'static {
         remote_identity_token: IdentityToken,
         remote_auth_request_token: Option<AuthRequestMessageToken>,
         remote_participant_guid: Guid,
-    ) -> Result<ValidateRemoteIdentityOut<Self::IdentityHandle>, ValidationResult>;
+    ) -> ValidationResult<ValidateRemoteIdentityOut<Self::IdentityHandle>>;
 
     /// Initiates a handshake process with a remote `DomainParticipant`.
     ///
@@ -192,7 +195,7 @@ pub trait Authentication: Send + 'static {
         initiator_identity_handle: &Self::IdentityHandle,
         replier_identity_handle: &Self::IdentityHandle,
         serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeRequestOut<Self::HandshakeHandle>, ValidationResult>;
+    ) -> ValidationResult<BeginHandshakeRequestOut<Self::HandshakeHandle>>;
 
     /// Responds to the reception of the initial handshake message that originated on a `DomainParticipant` that called `begin_handshake_request`.
     ///
@@ -224,7 +227,7 @@ pub trait Authentication: Send + 'static {
         initiator_identity_handle: &Self::IdentityHandle,
         replier_identity_handle: &Self::IdentityHandle,
         serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeReplyOut<Self::HandshakeHandle>, ValidationResult>;
+    ) -> ValidationResult<BeginHandshakeReplyOut<Self::HandshakeHandle>>;
 
     /// Continues an in-progress handshake process.
     ///
@@ -252,7 +255,7 @@ pub trait Authentication: Send + 'static {
         &mut self,
         handshake_message_in: HandshakeMessageToken,
         handshake_handle: &Self::HandshakeHandle,
-    ) -> Result<HandshakeMessageToken, ValidationResult>;
+    ) -> ValidationResult<Option<HandshakeMessageToken>>;
 
     /// Retrieves the [`SharedSecretHandle`](Self::SharedSecretHandle) resulting from a successfully completed handshake.
     ///
@@ -480,7 +483,7 @@ impl Authentication for () {
         _domain_id: DomainId,
         _participant_qos: &DomainParticipantQos,
         _candidate_participant_guid: Guid,
-    ) -> Result<ValidateLocalIdentityOut<Self::IdentityHandle>, ValidationResult> {
+    ) -> ValidationResult<ValidateLocalIdentityOut<Self::IdentityHandle>> {
         unreachable!("Placeholder should never be called")
     }
 
@@ -490,7 +493,7 @@ impl Authentication for () {
         _remote_identity_token: IdentityToken,
         _remote_auth_request_token: Option<AuthRequestMessageToken>,
         _remote_participant_guid: Guid,
-    ) -> Result<ValidateRemoteIdentityOut<Self::IdentityHandle>, ValidationResult> {
+    ) -> ValidationResult<ValidateRemoteIdentityOut<Self::IdentityHandle>> {
         unreachable!("Placeholder should never be called")
     }
 
@@ -499,7 +502,7 @@ impl Authentication for () {
         _initiator_identity_handle: &Self::IdentityHandle,
         _replier_identity_handle: &Self::IdentityHandle,
         _serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeRequestOut<Self::HandshakeHandle>, ValidationResult> {
+    ) -> ValidationResult<BeginHandshakeRequestOut<Self::HandshakeHandle>> {
         unreachable!("Placeholder should never be called")
     }
 
@@ -509,7 +512,7 @@ impl Authentication for () {
         _initiator_identity_handle: &Self::IdentityHandle,
         _replier_identity_handle: &Self::IdentityHandle,
         _serialized_local_participant_data: &[u8],
-    ) -> Result<BeginHandshakeReplyOut<Self::HandshakeHandle>, ValidationResult> {
+    ) -> ValidationResult<BeginHandshakeReplyOut<Self::HandshakeHandle>> {
         unreachable!("Placeholder should never be called")
     }
 
@@ -517,7 +520,7 @@ impl Authentication for () {
         &mut self,
         _handshake_message_in: HandshakeMessageToken,
         _handshake_handle: &Self::HandshakeHandle,
-    ) -> Result<HandshakeMessageToken, ValidationResult> {
+    ) -> ValidationResult<Option<HandshakeMessageToken>> {
         unreachable!("Placeholder should never be called")
     }
 
