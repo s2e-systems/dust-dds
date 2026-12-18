@@ -2793,11 +2793,11 @@ impl DcpsDomainParticipant {
             {
                 continue;
             }
-            for discovered_topic in
-                self.domain_participant
-                    .discovered_topic_list
-                    .iter()
-                    .filter(|t| t.name.value.as_str() == topic.topic_name.as_ref())
+            for discovered_topic in self
+                .domain_participant
+                .discovered_topic_list
+                .iter()
+                .filter(|t| t.name.value.as_str() == topic.topic_name.as_ref())
             {
                 if let Some(discovered_type_information) = &discovered_topic.type_information {
                     let Some(target_participant) = self

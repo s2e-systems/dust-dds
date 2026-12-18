@@ -857,7 +857,8 @@ impl DcpsDomainParticipant {
                     let instance_handle = InstanceHandle::new(
                         discovered_topic_data.topic_builtin_topic_data.key.value,
                     );
-                    let topic_name = String::from(discovered_topic_data.topic_builtin_topic_data.name());
+                    let topic_name =
+                        String::from(discovered_topic_data.topic_builtin_topic_data.name());
                     self.domain_participant
                         .add_discovered_topic(discovered_topic_data.topic_builtin_topic_data);
                     if self
