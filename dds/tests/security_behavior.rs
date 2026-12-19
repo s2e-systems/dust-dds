@@ -2186,3 +2186,1164 @@ fn endpoint_discovery_routing_and_protection_info_follow_endpoint_security_confi
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn unauthenticated_remote_participant_does_not_invoke_access_control() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    // Case 1: Remote participant without security plugins.
+    {
+        let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+        let factory = DomainParticipantFactory::get_instance();
+        let validate_remote_called = Arc::new(AtomicBool::new(false));
+        let check_remote_called = Arc::new(AtomicBool::new(false));
+
+        let v_flag = validate_remote_called.clone();
+        let c_flag = check_remote_called.clone();
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: true,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            validate_remote_permissions_fn: Some(Box::new(move |_, _| {
+                v_flag.store(true, Ordering::SeqCst);
+                Ok(1)
+            })),
+            check_remote_participant_fn: Some(Box::new(move |_, _, _| {
+                c_flag.store(true, Ordering::SeqCst);
+                Ok(())
+            })),
+            ..Default::default()
+        };
+
+        let participant1 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+        let participant2 = factory
+            .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+
+        let topic1 = participant1
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "UnauthNoSecTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let pub1 = participant1
+            .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let writer1 = pub1
+            .create_datawriter::<SecurityBehaviorTestMsg>(
+                &topic1,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let topic2 = participant2
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "UnauthNoSecTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let sub2 = participant2
+            .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let reader2 = sub2
+            .create_datareader::<SecurityBehaviorTestMsg>(
+                &topic2,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let start = Instant::now();
+        loop {
+            if participant1.get_discovered_participants().unwrap().len() == 2
+                && writer1.get_matched_subscriptions().unwrap().len() == 1
+                && reader2.get_matched_publications().unwrap().len() == 1
+            {
+                break;
+            }
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!("Unauthenticated non-secure participant matching timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert!(!validate_remote_called.load(Ordering::SeqCst));
+        assert!(!check_remote_called.load(Ordering::SeqCst));
+    }
+
+    // Case 2: Remote participant whose authentication fails.
+    {
+        let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+        let factory = DomainParticipantFactory::get_instance();
+        let validate_remote_called = Arc::new(AtomicBool::new(false));
+        let check_remote_called = Arc::new(AtomicBool::new(false));
+
+        let v_flag = validate_remote_called.clone();
+        let c_flag = check_remote_called.clone();
+        let access1 = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: true,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            validate_remote_permissions_fn: Some(Box::new(move |_, _| {
+                v_flag.store(true, Ordering::SeqCst);
+                Ok(1)
+            })),
+            check_remote_participant_fn: Some(Box::new(move |_, _, _| {
+                c_flag.store(true, Ordering::SeqCst);
+                Ok(())
+            })),
+            ..Default::default()
+        };
+        let auth1 = StubAuthentication {
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationFailed(SecurityException::default())
+            })),
+            ..Default::default()
+        };
+
+        let participant1 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access1,
+                authentication_plugin: auth1,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+        let participant2 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: true,
+                            is_access_protected: true,
+                            ..Default::default()
+                        })
+                    })),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let topic1 = participant1
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "UnauthFailedAuthTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let pub1 = participant1
+            .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let writer1 = pub1
+            .create_datawriter::<SecurityBehaviorTestMsg>(
+                &topic1,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let topic2 = participant2
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "UnauthFailedAuthTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let sub2 = participant2
+            .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let reader2 = sub2
+            .create_datareader::<SecurityBehaviorTestMsg>(
+                &topic2,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let start = Instant::now();
+        loop {
+            if participant1.get_discovered_participants().unwrap().len() == 2
+                && writer1.get_matched_subscriptions().unwrap().len() == 1
+                && reader2.get_matched_publications().unwrap().len() == 1
+            {
+                break;
+            }
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!("Unauthenticated failed-auth participant matching timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert!(!validate_remote_called.load(Ordering::SeqCst));
+        assert!(!check_remote_called.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
+fn remote_access_control_succeeds_when_is_access_protected_true() {
+    use dust_dds::security::{
+        plugins::authentication::{
+            BeginHandshakeReplyOut, BeginHandshakeRequestOut, ValidateLocalIdentityOut,
+            ValidateRemoteIdentityOut,
+        },
+        types::{AuthRequestMessageToken, AuthenticatedPeerCredentialToken, HandshakeMessageToken},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let captured_validate = Arc::new(Mutex::new(
+        None::<(PermissionsToken, AuthenticatedPeerCredentialToken)>,
+    ));
+    let captured_check = Arc::new(Mutex::new(None::<(u32, i32)>));
+
+    let local_perm_token = PermissionsToken(DataHolder {
+        class_id: "DDS:Access:Permissions:1.0".to_string(),
+        properties: vec![],
+        binary_properties: vec![dust_dds::security::types::BinaryProperty {
+            name: "subject".to_string(),
+            value: b"Local1".to_vec(),
+            propagate: true,
+        }],
+    });
+    let expected_remote_perm_token = PermissionsToken(DataHolder {
+        class_id: "DDS:Access:Permissions:1.0".to_string(),
+        properties: vec![],
+        binary_properties: vec![dust_dds::security::types::BinaryProperty {
+            name: "subject".to_string(),
+            value: b"Remote2".to_vec(),
+            propagate: true,
+        }],
+    });
+    let expected_peer_cred_token = AuthenticatedPeerCredentialToken(DataHolder {
+        class_id: "DDS:Auth:PeerCred:Remote2".to_string(),
+        properties: vec![],
+        binary_properties: vec![],
+    });
+
+    let participant1 = {
+        let cap_v = captured_validate.clone();
+        let cap_c = captured_check.clone();
+        let peer_cred = expected_peer_cred_token.clone();
+        let p1_perm = local_perm_token.clone();
+
+        let access = StubAccessControl {
+            get_permissions_token_fn: Some(Box::new(move |_| Ok(p1_perm.clone()))),
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: false,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            validate_remote_permissions_fn: Some(Box::new(move |perm_tok, cred_tok| {
+                *cap_v.lock().unwrap() = Some((perm_tok, cred_tok));
+                Ok(42)
+            })),
+            check_remote_participant_fn: Some(Box::new(move |handle, dom_id, _| {
+                *cap_c.lock().unwrap() = Some((*handle, dom_id));
+                Ok(())
+            })),
+            ..Default::default()
+        };
+
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 101,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_request_fn: Some(Box::new(|_, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeRequestOut {
+                    handshake_handle: 10,
+                    handshake_message_token: HandshakeMessageToken(DataHolder {
+                        class_id: "HS:Req".to_string(),
+                        properties: vec![],
+                        binary_properties: vec![],
+                    }),
+                })
+            })),
+            process_handshake_fn: Some(Box::new(|_, _| {
+                ValidationResult::ValidationOkFinalMessage(Some(HandshakeMessageToken(
+                    DataHolder {
+                        class_id: "HS:Final".to_string(),
+                        properties: vec![],
+                        binary_properties: vec![],
+                    },
+                )))
+            })),
+            get_authenticated_peer_credential_token_fn: Some(Box::new(move |_| {
+                Ok(peer_cred.clone())
+            })),
+            ..Default::default()
+        };
+
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let _participant2 = {
+        let remote_perm = expected_remote_perm_token.clone();
+        let access = StubAccessControl {
+            get_permissions_token_fn: Some(Box::new(move |_| Ok(remote_perm.clone()))),
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: false,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 202,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_reply_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeReplyOut {
+                    handshake_handle: 20,
+                    handshake_message_out: HandshakeMessageToken(DataHolder {
+                        class_id: "HS:Reply".to_string(),
+                        properties: vec![],
+                        binary_properties: vec![],
+                    }),
+                })
+            })),
+            process_handshake_fn: Some(Box::new(|_, _| ValidationResult::ValidationOk(None))),
+            ..Default::default()
+        };
+
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let builtin_sub1 = participant1.get_builtin_subscriber();
+    let secure_reader1 = builtin_sub1
+        .lookup_datareader::<ParticipantBuiltinTopicDataSecure>(DCPS_PARTICIPANTS_SECURE)
+        .unwrap()
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        let samples = secure_reader1
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        if !samples.is_empty() && captured_check.lock().unwrap().is_some() {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Remote access control authorization timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let (perm_tok, cred_tok) = captured_validate
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("validate_remote_permissions should have been called");
+    assert_eq!(perm_tok.0.class_id, expected_remote_perm_token.0.class_id);
+    assert_eq!(perm_tok.0.binary_properties.len(), 1);
+    assert_eq!(perm_tok.0.binary_properties[0].name, "subject");
+    assert_eq!(perm_tok.0.binary_properties[0].value, b"Remote2");
+    assert_eq!(cred_tok, expected_peer_cred_token);
+    assert_eq!(*captured_check.lock().unwrap(), Some((42, domain_id)));
+}
+
+#[test]
+fn remote_participant_ignored_when_get_authenticated_peer_credential_token_fails_and_access_protected()
+ {
+    use dust_dds::security::{
+        plugins::authentication::{
+            BeginHandshakeReplyOut, BeginHandshakeRequestOut, ValidateLocalIdentityOut,
+            ValidateRemoteIdentityOut,
+        },
+        types::{AuthRequestMessageToken, HandshakeMessageToken},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let cred_called = Arc::new(AtomicBool::new(false));
+    let validate_called = Arc::new(AtomicBool::new(false));
+    let check_called = Arc::new(AtomicBool::new(false));
+
+    let participant1 = {
+        let cred_flag = cred_called.clone();
+        let val_flag = validate_called.clone();
+        let chk_flag = check_called.clone();
+
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: true,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            validate_remote_permissions_fn: Some(Box::new(move |_, _| {
+                val_flag.store(true, Ordering::SeqCst);
+                Ok(1)
+            })),
+            check_remote_participant_fn: Some(Box::new(move |_, _, _| {
+                chk_flag.store(true, Ordering::SeqCst);
+                Ok(())
+            })),
+            ..Default::default()
+        };
+
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 1;
+                ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 1,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 101,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_request_fn: Some(Box::new(|_, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(BeginHandshakeRequestOut {
+                    handshake_handle: 10,
+                    handshake_message_token: HandshakeMessageToken(DataHolder {
+                        class_id: "HS:Req".to_string(),
+                        properties: vec![],
+                        binary_properties: vec![],
+                    }),
+                })
+            })),
+            process_handshake_fn: Some(Box::new(|_, _| ValidationResult::ValidationOk(None))),
+            get_authenticated_peer_credential_token_fn: Some(Box::new(move |_| {
+                cred_flag.store(true, Ordering::SeqCst);
+                Err(SecurityException::default())
+            })),
+            ..Default::default()
+        };
+
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let _participant2 = {
+        let access = StubAccessControl {
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: true,
+                    is_access_protected: true,
+                    ..Default::default()
+                })
+            })),
+            ..Default::default()
+        };
+        let auth = StubAuthentication {
+            validate_local_identity_fn: Some(Box::new(|_, _, candidate_guid| {
+                let mut prefix = candidate_guid.prefix();
+                prefix[11] = 2;
+                ValidationResult::ValidationOk(ValidateLocalIdentityOut {
+                    local_identity_handle: 2,
+                    adjusted_participant_guid: dust_dds::transport::types::Guid::new(
+                        prefix,
+                        candidate_guid.entity_id(),
+                    ),
+                })
+            })),
+            validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationPendingHandshakeMessage(ValidateRemoteIdentityOut {
+                    remote_identity_handle: 202,
+                    local_auth_request_token: AuthRequestMessageToken::default(),
+                })
+            })),
+            begin_handshake_reply_fn: Some(Box::new(|_, _, _, _| {
+                ValidationResult::ValidationOkFinalMessage(BeginHandshakeReplyOut {
+                    handshake_handle: 20,
+                    handshake_message_out: HandshakeMessageToken(DataHolder {
+                        class_id: "HS:Reply".to_string(),
+                        properties: vec![],
+                        binary_properties: vec![],
+                    }),
+                })
+            })),
+            ..Default::default()
+        };
+        factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: access,
+                authentication_plugin: auth,
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap()
+    };
+
+    let start = Instant::now();
+    while !cred_called.load(Ordering::SeqCst) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("get_authenticated_peer_credential_token was not invoked");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!validate_called.load(Ordering::SeqCst));
+    assert!(!check_called.load(Ordering::SeqCst));
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn remote_participant_ignored_when_validate_remote_permissions_fails_and_access_protected() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let validate_called = Arc::new(AtomicBool::new(false));
+    let check_called = Arc::new(AtomicBool::new(false));
+
+    let v_flag = validate_called.clone();
+    let c_flag = check_called.clone();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: true,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                validate_remote_permissions_fn: Some(Box::new(move |_, _| {
+                    v_flag.store(true, Ordering::SeqCst);
+                    Err(SecurityException::default())
+                })),
+                check_remote_participant_fn: Some(Box::new(move |_, _, _| {
+                    c_flag.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let _participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: true,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let start = Instant::now();
+    while !validate_called.load(Ordering::SeqCst) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("validate_remote_permissions was not invoked");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!check_called.load(Ordering::SeqCst));
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn remote_participant_ignored_when_check_remote_participant_fails_and_access_protected() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let check_called = Arc::new(AtomicBool::new(false));
+    let c_flag = check_called.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: true,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(42))),
+                check_remote_participant_fn: Some(Box::new(move |handle, _, _| {
+                    assert_eq!(*handle, 42);
+                    c_flag.store(true, Ordering::SeqCst);
+                    Err(SecurityException::default())
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let _participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: true,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let start = Instant::now();
+    while !check_called.load(Ordering::SeqCst) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("check_remote_participant was not invoked");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(participant1.get_discovered_participants().unwrap().len(), 1);
+}
+
+#[test]
+fn remote_participant_authorized_when_is_access_protected_false_even_if_validate_remote_permissions_fails()
+ {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    for validate_succeeds in [true, false] {
+        let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+        let factory = DomainParticipantFactory::get_instance();
+        let validate_called = Arc::new(AtomicBool::new(false));
+        let check_called = Arc::new(AtomicBool::new(false));
+
+        let v_flag = validate_called.clone();
+        let c_flag = check_called.clone();
+        let participant1 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: false,
+                            ..Default::default()
+                        })
+                    })),
+                    validate_remote_permissions_fn: Some(Box::new(move |_, _| {
+                        v_flag.store(true, Ordering::SeqCst);
+                        if validate_succeeds {
+                            Ok(42)
+                        } else {
+                            Err(SecurityException::default())
+                        }
+                    })),
+                    check_remote_participant_fn: Some(Box::new(move |_, _, _| {
+                        c_flag.store(true, Ordering::SeqCst);
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let _participant2 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: false,
+                            ..Default::default()
+                        })
+                    })),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let builtin_sub1 = participant1.get_builtin_subscriber();
+        let secure_reader1 = builtin_sub1
+            .lookup_datareader::<ParticipantBuiltinTopicDataSecure>(DCPS_PARTICIPANTS_SECURE)
+            .unwrap()
+            .unwrap();
+
+        let start = Instant::now();
+        loop {
+            let samples = secure_reader1
+                .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+                .unwrap_or_default();
+            if !samples.is_empty() && validate_called.load(Ordering::SeqCst) {
+                break;
+            }
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!(
+                    "Authorization with is_access_protected=false timed out (validate_succeeds={validate_succeeds})"
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert!(validate_called.load(Ordering::SeqCst));
+        assert!(!check_called.load(Ordering::SeqCst));
+        assert_eq!(participant1.get_discovered_participants().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn remote_participant_qos_change_rechecks_access_control_and_unmatches_on_failure() {
+    use dust_dds::infrastructure::{qos::DomainParticipantQos, qos_policy::UserDataQosPolicy};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let check_calls = Arc::new(AtomicUsize::new(0));
+    let check_calls_clone = check_calls.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(55))),
+                check_remote_participant_fn: Some(Box::new(move |handle, _, data| {
+                    assert_eq!(*handle, 55);
+                    check_calls_clone.fetch_add(1, Ordering::SeqCst);
+                    if data.user_data().value == b"revoked" {
+                        Err(SecurityException::default())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "QosRecheckTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer1 = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "QosRecheckTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let sub2 = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _reader2 = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if participant1.get_discovered_participants().unwrap().len() == 2
+            && writer1.get_matched_subscriptions().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Initial participant and endpoint matching timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let calls_before_update = check_calls.load(Ordering::SeqCst);
+    assert!(calls_before_update >= 1);
+
+    let mut updated_qos = DomainParticipantQos::default();
+    updated_qos.user_data = UserDataQosPolicy {
+        value: b"revoked".to_vec(),
+    };
+    participant2
+        .set_qos(QosKind::Specific(updated_qos))
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if check_calls.load(Ordering::SeqCst) > calls_before_update
+            && participant1.get_discovered_participants().unwrap().len() == 1
+            && writer1.get_matched_subscriptions().unwrap().is_empty()
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Remote participant QoS re-check and unmatch timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn remote_topic_discovery_calls_check_remote_topic_and_ignores_denied_topic() {
+    use std::sync::{Arc, Mutex};
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let checked_topics = Arc::new(Mutex::new(Vec::<(u32, i32, String)>::new()));
+    let checked_clone = checked_topics.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(77))),
+                check_remote_topic_fn: Some(Box::new(move |handle, dom_id, topic_data| {
+                    let name = topic_data.name().to_string();
+                    checked_clone
+                        .lock()
+                        .unwrap()
+                        .push((*handle, dom_id, name.clone()));
+                    if name == "DeniedRemoteTopic" || name == "DeniedImplicitWriterTopic" {
+                        Err(SecurityException::default())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    // Local topic on participant1 should NOT trigger check_remote_topic on participant1.
+    let _local_topic = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "LocalOnlyTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    // Wait for participant discovery & authentication to complete first.
+    let start = Instant::now();
+    loop {
+        if participant1.get_discovered_participants().unwrap().len() == 2 {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Participant discovery timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Create allowed and denied topics on participant2, plus a writer on a denied topic to
+    // also exercise implicit topic discovery via SEDP Publications.
+    let _allowed_topic = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "AllowedRemoteTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _denied_topic = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "DeniedRemoteTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let denied_implicit_topic = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "DeniedImplicitWriterTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub2 = participant2
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _denied_writer = pub2
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &denied_implicit_topic,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        let checked = checked_topics.lock().unwrap();
+        let saw_allowed = checked
+            .iter()
+            .any(|(h, d, n)| *h == 77 && *d == domain_id && n == "AllowedRemoteTopic");
+        let saw_denied = checked
+            .iter()
+            .any(|(h, d, n)| *h == 77 && *d == domain_id && n == "DeniedRemoteTopic");
+        let saw_denied_implicit = checked
+            .iter()
+            .any(|(h, d, n)| *h == 77 && *d == domain_id && n == "DeniedImplicitWriterTopic");
+        drop(checked);
+
+        if saw_allowed && saw_denied && saw_denied_implicit {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!(
+                "check_remote_topic was not called for all remote topics: {:?}",
+                *checked_topics.lock().unwrap()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let checked = checked_topics.lock().unwrap();
+    assert!(!checked.iter().any(|(_, _, n)| n == "LocalOnlyTopic"));
+    drop(checked);
+
+    let discovered_topic_names: Vec<String> = participant1
+        .get_discovered_topics()
+        .unwrap()
+        .into_iter()
+        .filter_map(|handle| {
+            participant1
+                .get_discovered_topic_data(handle)
+                .ok()
+                .map(|d| d.name().to_string())
+        })
+        .collect();
+
+    assert!(
+        discovered_topic_names
+            .iter()
+            .any(|n| n == "AllowedRemoteTopic")
+    );
+    assert!(
+        !discovered_topic_names
+            .iter()
+            .any(|n| n == "DeniedRemoteTopic")
+    );
+    assert!(
+        !discovered_topic_names
+            .iter()
+            .any(|n| n == "DeniedImplicitWriterTopic")
+    );
+}

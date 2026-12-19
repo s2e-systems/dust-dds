@@ -674,8 +674,10 @@ impl DcpsDomainParticipant {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn process_builtin_cache_changes<
         Auth: crate::security::plugins::authentication::Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
     >(
         &mut self,
         reception_timestamp: Time,
@@ -683,7 +685,8 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         mut auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        mut access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         // 1. SPDP Participant Reader
         let changes = &mut self
@@ -719,6 +722,7 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin.as_deref_mut(),
                             local_identity_handle,
+                            access_control_plugin.as_deref_mut(),
                             remote_handles,
                         )
                     {
@@ -742,6 +746,10 @@ impl DcpsDomainParticipant {
                 if !self.is_remote_participant_authenticated_by_handle(&instance_handle)
                     && self.remove_discovered_participant(&instance_handle, reception_timestamp)
                 {
+                    crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
+                        remote_handles,
+                        Guid::from(<[u8; 16]>::from(instance_handle)).prefix(),
+                    );
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_participant_reader
@@ -787,6 +795,7 @@ impl DcpsDomainParticipant {
                         transport_participant,
                         auth_plugin.as_deref_mut(),
                         local_identity_handle,
+                        access_control_plugin.as_deref_mut(),
                         remote_handles,
                     ) {
                         if let Some(secure_reader) = &mut self
@@ -811,6 +820,10 @@ impl DcpsDomainParticipant {
                 let instance_handle =
                     InstanceHandle::new(cache_change.instance_handle.unwrap_or_default());
                 if self.remove_discovered_participant(&instance_handle, reception_timestamp) {
+                    crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
+                        remote_handles,
+                        Guid::from(<[u8; 16]>::from(instance_handle)).prefix(),
+                    );
                     if let Some(secure_reader) = &mut self
                         .domain_participant
                         .builtin_subscriber
@@ -854,6 +867,14 @@ impl DcpsDomainParticipant {
                 if let Ok(discovered_topic_data) =
                     DiscoveredTopicData::from_bytes(cache_change.data_value.as_ref())
                 {
+                    if !self.check_remote_topic_access(
+                        cache_change.writer_guid.prefix(),
+                        &discovered_topic_data.topic_builtin_topic_data,
+                        access_control_plugin.as_deref_mut(),
+                        remote_handles,
+                    ) {
+                        continue;
+                    }
                     let instance_handle = InstanceHandle::new(
                         discovered_topic_data.topic_builtin_topic_data.key.value,
                     );
@@ -894,9 +915,13 @@ impl DcpsDomainParticipant {
             .transport_reader
             .pop_available_change()
         {
-            if let Some(instance_handle) =
-                self.process_sedp_writer_change(&cache_change, reception_timestamp, false)
-            {
+            if let Some(instance_handle) = self.process_sedp_writer_change(
+                &cache_change,
+                reception_timestamp,
+                false,
+                access_control_plugin.as_deref_mut(),
+                remote_handles,
+            ) {
                 self.domain_participant
                     .builtin_subscriber
                     .dcps_publication_reader
@@ -918,9 +943,13 @@ impl DcpsDomainParticipant {
             .as_mut()
             .and_then(|r| r.transport_reader.pop_available_change())
         {
-            if let Some(instance_handle) =
-                self.process_sedp_writer_change(&cache_change, reception_timestamp, true)
-            {
+            if let Some(instance_handle) = self.process_sedp_writer_change(
+                &cache_change,
+                reception_timestamp,
+                true,
+                access_control_plugin.as_deref_mut(),
+                remote_handles,
+            ) {
                 if let Some(dr) = &mut self
                     .domain_participant
                     .builtin_subscriber
@@ -948,9 +977,13 @@ impl DcpsDomainParticipant {
             .transport_reader
             .pop_available_change()
         {
-            if let Some(instance_handle) =
-                self.process_sedp_reader_change(&cache_change, reception_timestamp, false)
-            {
+            if let Some(instance_handle) = self.process_sedp_reader_change(
+                &cache_change,
+                reception_timestamp,
+                false,
+                access_control_plugin.as_deref_mut(),
+                remote_handles,
+            ) {
                 self.domain_participant
                     .builtin_subscriber
                     .dcps_subscription_reader
@@ -972,9 +1005,13 @@ impl DcpsDomainParticipant {
             .as_mut()
             .and_then(|r| r.transport_reader.pop_available_change())
         {
-            if let Some(instance_handle) =
-                self.process_sedp_reader_change(&cache_change, reception_timestamp, true)
-            {
+            if let Some(instance_handle) = self.process_sedp_reader_change(
+                &cache_change,
+                reception_timestamp,
+                true,
+                access_control_plugin.as_deref_mut(),
+                remote_handles,
+            ) {
                 if let Some(dr) = &mut self
                     .domain_participant
                     .builtin_subscriber
@@ -1188,6 +1225,7 @@ impl DcpsDomainParticipant {
                     transport_participant,
                     auth_plugin.as_deref_mut(),
                     local_identity_handle,
+                    access_control_plugin.as_deref_mut(),
                     remote_handles,
                 );
             }
@@ -1261,11 +1299,16 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn process_sedp_writer_change(
+    fn process_sedp_writer_change<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
         &mut self,
         cache_change: &CacheChangeRead,
         reception_timestamp: Time,
         is_secure: bool,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> Option<InstanceHandle> {
         if let Some(matched_participant) = self
             .domain_participant
@@ -1326,7 +1369,14 @@ impl DcpsDomainParticipant {
                     topic_data: publication_builtin_topic_data.topic_data().clone(),
                     representation: publication_builtin_topic_data.representation().clone(),
                 };
-                self.domain_participant.add_discovered_topic(writer_topic);
+                if self.check_remote_topic_access(
+                    cache_change.writer_guid.prefix(),
+                    &writer_topic,
+                    access_control_plugin,
+                    remote_handles,
+                ) {
+                    self.domain_participant.add_discovered_topic(writer_topic);
+                }
             }
 
             self.domain_participant
@@ -1360,11 +1410,16 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn process_sedp_reader_change(
+    fn process_sedp_reader_change<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
         &mut self,
         cache_change: &CacheChangeRead,
         reception_timestamp: Time,
         is_secure: bool,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> Option<InstanceHandle> {
         if let Some(matched_participant) = self
             .domain_participant
@@ -1461,7 +1516,14 @@ impl DcpsDomainParticipant {
                         .representation()
                         .clone(),
                 };
-                self.domain_participant.add_discovered_topic(reader_topic);
+                if self.check_remote_topic_access(
+                    cache_change.writer_guid.prefix(),
+                    &reader_topic,
+                    access_control_plugin,
+                    remote_handles,
+                ) {
+                    self.domain_participant.add_discovered_topic(reader_topic);
+                }
             }
 
             self.domain_participant

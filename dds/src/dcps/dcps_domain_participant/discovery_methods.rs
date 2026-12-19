@@ -3062,9 +3062,13 @@ impl DcpsDomainParticipant {
         transport_participant,
         auth_plugin,
         local_identity_handle,
+        access_control_plugin,
         remote_handles
     ))]
-    pub(crate) fn add_discovered_participant<Auth: Authentication>(
+    pub(crate) fn add_discovered_participant<
+        Auth: Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
         &mut self,
         discovered_participant_data: &SpdpDiscoveredParticipantData,
         now: Time,
@@ -3072,7 +3076,8 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) -> bool {
         // Check that the domainId of the discovered participant equals the local one.
         // If it is not equal then there the local endpoints are not configured to
@@ -3196,38 +3201,68 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
                 } else {
                     self.match_regular_builtin_endpoints(discovered_participant_data);
                 }
-            } else if let Some(p) = self
+            } else if let Some((was_authenticated, phase, qos_changed)) = self
                 .domain_participant
                 .discovered_participant_list
-                .iter_mut()
+                .iter()
                 .find(|p| {
                     p.dds_participant_data.key().value
                         == discovered_participant_data.dds_participant_data.key.value
                 })
+                .map(|p| {
+                    let qos_changed = p.dds_participant_data.user_data
+                        != discovered_participant_data.dds_participant_data.user_data
+                        || p.dds_participant_data.property
+                            != discovered_participant_data.dds_participant_data.property;
+                    (p.is_authenticated, p.auth.phase.clone(), qos_changed)
+                })
             {
-                let was_authenticated = p.is_authenticated;
-                let phase = p.auth.phase.clone();
-                p.dds_participant_data = discovered_participant_data.dds_participant_data.clone();
-                p.spdp_data = discovered_participant_data.clone();
-                p.default_unicast_locator_list = discovered_participant_data
-                    .participant_proxy
-                    .default_unicast_locator_list
-                    .clone();
-                p.default_multicast_locator_list = discovered_participant_data
-                    .participant_proxy
-                    .default_multicast_locator_list
-                    .clone();
-                p.lease_duration = discovered_participant_data.lease_duration;
-                p.last_communication_timestamp = now;
-
-                if should_start_auth && !was_authenticated && phase == RemoteAuthPhase::Unvalidated
+                if was_authenticated && !is_local_participant && qos_changed {
+                    let remote_guid =
+                        Guid::from(discovered_participant_data.dds_participant_data.key.value);
+                    if !self.check_remote_participant_qos_update(
+                        remote_guid,
+                        &discovered_participant_data.dds_participant_data,
+                        now,
+                        access_control_plugin,
+                        remote_handles,
+                    ) {
+                        return false;
+                    }
+                } else if should_start_auth
+                    && !was_authenticated
+                    && phase == RemoteAuthPhase::Unvalidated
                 {
+                    if let Some(p) = self
+                        .domain_participant
+                        .discovered_participant_list
+                        .iter_mut()
+                        .find(|p| {
+                            p.dds_participant_data.key().value
+                                == discovered_participant_data.dds_participant_data.key.value
+                        })
+                    {
+                        p.dds_participant_data =
+                            discovered_participant_data.dds_participant_data.clone();
+                        p.spdp_data = discovered_participant_data.clone();
+                        p.default_unicast_locator_list = discovered_participant_data
+                            .participant_proxy
+                            .default_unicast_locator_list
+                            .clone();
+                        p.default_multicast_locator_list = discovered_participant_data
+                            .participant_proxy
+                            .default_multicast_locator_list
+                            .clone();
+                        p.lease_duration = discovered_participant_data.lease_duration;
+                        p.last_communication_timestamp = now;
+                    }
                     self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
                     if let (Some(auth_plugin), Some(local_identity_handle)) =
                         (auth_plugin, local_identity_handle)
@@ -3240,14 +3275,53 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
-                } else if !should_start_auth && !was_authenticated && allow_unauth {
+                    let handle = InstanceHandle::new(
+                        discovered_participant_data.dds_participant_data.key.value,
+                    );
+                    return !self
+                        .domain_participant
+                        .ignored_participants
+                        .contains(&handle);
+                }
+
+                if let Some(p) = self
+                    .domain_participant
+                    .discovered_participant_list
+                    .iter_mut()
+                    .find(|p| {
+                        p.dds_participant_data.key().value
+                            == discovered_participant_data.dds_participant_data.key.value
+                    })
+                {
+                    p.dds_participant_data =
+                        discovered_participant_data.dds_participant_data.clone();
+                    p.spdp_data = discovered_participant_data.clone();
+                    p.default_unicast_locator_list = discovered_participant_data
+                        .participant_proxy
+                        .default_unicast_locator_list
+                        .clone();
+                    p.default_multicast_locator_list = discovered_participant_data
+                        .participant_proxy
+                        .default_multicast_locator_list
+                        .clone();
+                    p.lease_duration = discovered_participant_data.lease_duration;
+                    p.last_communication_timestamp = now;
+                }
+
+                if !should_start_auth && !was_authenticated && allow_unauth {
                     self.match_regular_builtin_endpoints(discovered_participant_data);
                 }
             }
-            true
+            let handle =
+                InstanceHandle::new(discovered_participant_data.dds_participant_data.key.value);
+            !self
+                .domain_participant
+                .ignored_participants
+                .contains(&handle)
         } else {
             false
         }

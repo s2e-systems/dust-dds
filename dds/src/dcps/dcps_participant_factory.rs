@@ -557,26 +557,42 @@ impl DcpsParticipantFactory {
                     }
                     Either3::B(_) => {
                         let now = clock_clone.now();
+                        let (auth_plugin, access_control_plugin) = match security.as_mut() {
+                            Some(s) => (
+                                Some(&mut s.authentication_plugin),
+                                Some(&mut s.access_control_plugin),
+                            ),
+                            None => (None, None),
+                        };
                         dcps_participant.handle_timed_event(
                             event,
                             now,
                             participant_announcement_interval.into(),
                             &domain_tag,
                             &mut transport_participant,
-                            security.as_mut().map(|s| &mut s.authentication_plugin),
+                            auth_plugin,
                             local_identity_handle.as_ref(),
+                            access_control_plugin,
                             &mut remote_auth_handles,
                         );
                     }
                     Either3::C(data) => {
                         let now = clock_clone.now();
+                        let (auth_plugin, access_control_plugin) = match security.as_mut() {
+                            Some(s) => (
+                                Some(&mut s.authentication_plugin),
+                                Some(&mut s.access_control_plugin),
+                            ),
+                            None => (None, None),
+                        };
                         dcps_participant.handle_data(data, now);
                         dcps_participant.process_builtin_cache_changes(
                             now,
                             domain_tag.clone(),
                             &mut transport_participant,
-                            security.as_mut().map(|s| &mut s.authentication_plugin),
+                            auth_plugin,
                             local_identity_handle.as_ref(),
+                            access_control_plugin,
                             &mut remote_auth_handles,
                         );
                         dcps_participant.notify_find_topic_senders(now);

@@ -347,6 +347,7 @@ impl DcpsDomainParticipant {
         Ok(data_reader.get_matched_publications())
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,

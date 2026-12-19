@@ -516,7 +516,10 @@ impl DcpsDomainParticipant {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn handle_timed_event<Auth: Authentication>(
+    pub fn handle_timed_event<
+        Auth: Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
         &mut self,
         event: TimedEvent,
         now: Time,
@@ -525,7 +528,8 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         match event {
             TimedEvent::AnnounceParticipant => {
@@ -542,10 +546,15 @@ impl DcpsDomainParticipant {
                     transport_participant,
                     auth_plugin,
                     local_identity_handle,
+                    access_control_plugin,
                     remote_handles,
                 );
             }
             TimedEvent::RemoveStaleParticipant { handle } => {
+                crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
+                    remote_handles,
+                    crate::transport::types::Guid::from(<[u8; 16]>::from(handle)).prefix(),
+                );
                 self.remove_discovered_participant(&handle, now);
                 self.process_pending_write_samples(now, transport_participant);
                 self.write_messages(now, transport_participant);

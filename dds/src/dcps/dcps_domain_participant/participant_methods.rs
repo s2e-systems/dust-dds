@@ -222,7 +222,6 @@ impl DcpsDomainParticipant {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         dcps_listener,

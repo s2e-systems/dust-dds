@@ -374,6 +374,27 @@ pub struct StubAccessControl {
                 + Send,
         >,
     >,
+    pub validate_remote_permissions_fn: Option<
+        Box<
+            dyn FnMut(
+                    PermissionsToken,
+                    AuthenticatedPeerCredentialToken,
+                ) -> Result<u32, SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_participant_fn: Option<
+        Box<
+            dyn FnMut(&u32, DomainId, &ParticipantBuiltinTopicData) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_topic_fn: Option<
+        Box<
+            dyn FnMut(&u32, DomainId, &TopicBuiltinTopicData) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
 }
 
 impl AccessControl for StubAccessControl {
@@ -401,13 +422,17 @@ impl AccessControl for StubAccessControl {
         _auth_plugin: &mut A,
         _local_identity_handle: &A::IdentityHandle,
         _remote_identity_handle: &A::IdentityHandle,
-        _remote_permissions_token: PermissionsToken,
-        _remote_credential_token: AuthenticatedPeerCredentialToken,
+        remote_permissions_token: PermissionsToken,
+        remote_credential_token: AuthenticatedPeerCredentialToken,
     ) -> Result<Self::PermissionsHandle, SecurityException>
     where
         A: Authentication,
     {
-        Ok(1)
+        if let Some(ref mut f) = self.validate_remote_permissions_fn {
+            f(remote_permissions_token, remote_credential_token)
+        } else {
+            Ok(1)
+        }
     }
 
     fn check_create_participant(
@@ -503,11 +528,15 @@ impl AccessControl for StubAccessControl {
 
     fn check_remote_participant(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _participant_data: &ParticipantBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        participant_data: &ParticipantBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_participant_fn {
+            f(permissions_handle, domain_id, participant_data)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_remote_datawriter(
@@ -530,11 +559,15 @@ impl AccessControl for StubAccessControl {
 
     fn check_remote_topic(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _topic_data: &TopicBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        topic_data: &TopicBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_topic_fn {
+            f(permissions_handle, domain_id, topic_data)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_local_datawriter_match(
