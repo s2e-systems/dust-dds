@@ -25,13 +25,21 @@ use crate::{
     },
     rtps_messages::submessage_elements::ParameterListWrite,
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     transport::types::{EntityId, Guid, USER_DEFINED_WRITER_NO_KEY, USER_DEFINED_WRITER_WITH_KEY},
 };
 
 impl DcpsDomainParticipant {
     #[allow(clippy::too_many_arguments)]
-    #[tracing::instrument(skip(self, dcps_listener, spawner, transport_participant))]
-    pub fn create_data_writer(
+    #[tracing::instrument(skip(
+        self,
+        dcps_listener,
+        spawner,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle
+    ))]
+    pub fn create_data_writer<Access: AccessControl>(
         &mut self,
         publisher_handle: &InstanceHandle,
         topic_name: String,
@@ -42,6 +50,8 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<InstanceHandle> {
         let Some(topic) = self
             .domain_participant
@@ -122,6 +132,30 @@ impl DcpsDomainParticipant {
                 }
             }
         };
+
+        let security_config =
+            if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+                ac.check_create_datawriter(
+                    perm_handle,
+                    self.domain_participant.domain_id,
+                    &topic_name,
+                    &qos,
+                    &publisher.qos.partition,
+                    &qos.data_tags,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                let endpoint_security_config = ac
+                    .get_datawriter_security_config(
+                        perm_handle,
+                        &topic_name,
+                        &publisher.qos.partition,
+                        &qos.data_tags,
+                    )
+                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                Some(endpoint_security_config)
+            } else {
+                None
+            };
         let guid = Guid::from(*self.domain_participant.instance_handle.as_ref());
         let fragment_size = transport_participant.fragment_size();
         let transport_writer =
@@ -145,6 +179,7 @@ impl DcpsDomainParticipant {
             listener_mask,
             qos,
             key_holder_type,
+            security_config,
         );
         if publisher.coherent_changes_depth > 0
             && publisher.qos.presentation.coherent_access

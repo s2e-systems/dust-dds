@@ -7,16 +7,19 @@ use crate::{
     },
     infrastructure::{error::DdsError, time::Time},
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     transport::interface::RtpsParticipant,
 };
 
 impl DcpsDomainParticipant {
-    pub fn handle(
+    pub fn handle<Access: AccessControl>(
         &mut self,
         message: DomainParticipantMail,
         now: Time,
         spawner: &impl Spawner,
         transport_participant: &mut impl RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DcpsReply {
         match message {
             // Participant
@@ -71,6 +74,8 @@ impl DcpsDomainParticipant {
                 now,
                 self.enable_type_information,
                 transport_participant,
+                access_control_plugin,
+                permissions_handle,
             )),
             DomainParticipantMail::DeleteUserDefinedTopic(p) => {
                 DcpsReply::Ok(self.delete_user_defined_topic(&p.participant_handle, p.topic_name))
@@ -163,9 +168,12 @@ impl DcpsDomainParticipant {
             DomainParticipantMail::GetInconsistentTopicStatus(p) => {
                 DcpsReply::InconsistentTopicStatus(self.get_inconsistent_topic_status(p.topic_name))
             }
-            DomainParticipantMail::SetTopicQos(p) => {
-                DcpsReply::Ok(self.set_topic_qos(p.topic_name, *p.topic_qos))
-            }
+            DomainParticipantMail::SetTopicQos(p) => DcpsReply::Ok(self.set_topic_qos(
+                p.topic_name,
+                *p.topic_qos,
+                access_control_plugin,
+                permissions_handle,
+            )),
             DomainParticipantMail::GetTopicQos(p) => {
                 DcpsReply::TopicQos(self.get_topic_qos(p.topic_name).map(Box::new))
             }
@@ -191,6 +199,8 @@ impl DcpsDomainParticipant {
                     now,
                     self.enable_type_information,
                     transport_participant,
+                    access_control_plugin,
+                    permissions_handle,
                 ))
             }
             DomainParticipantMail::DeleteDataWriter(p) => DcpsReply::Ok(self.delete_data_writer(
@@ -239,6 +249,8 @@ impl DcpsDomainParticipant {
                     now,
                     self.enable_type_information,
                     transport_participant,
+                    access_control_plugin,
+                    permissions_handle,
                 ))
             }
             DomainParticipantMail::DeleteDataReader(p) => DcpsReply::Ok(self.delete_data_reader(
@@ -381,6 +393,8 @@ impl DcpsDomainParticipant {
                 now,
                 self.enable_type_information,
                 transport_participant,
+                access_control_plugin,
+                permissions_handle,
             )),
 
             // Reader
@@ -459,6 +473,8 @@ impl DcpsDomainParticipant {
                 now,
                 self.enable_type_information,
                 transport_participant,
+                access_control_plugin,
+                permissions_handle,
             )),
             DomainParticipantMail::GetDataReaderQos(m) => DcpsReply::DataReaderQos(
                 self.get_data_reader_qos(&m.subscriber_handle, &m.data_reader_handle)

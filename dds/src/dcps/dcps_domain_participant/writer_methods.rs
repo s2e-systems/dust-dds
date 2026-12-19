@@ -27,6 +27,7 @@ use crate::{
     },
     rtps::types::TopicKind,
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     xtypes::dynamic_type::DynamicData,
 };
 
@@ -609,8 +610,13 @@ impl DcpsDomainParticipant {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn set_data_writer_qos(
+    #[tracing::instrument(skip(
+        self,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle
+    ))]
+    pub fn set_data_writer_qos<Access: AccessControl>(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
@@ -618,7 +624,10 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<()> {
+        let domain_id = self.domain_participant.domain_id;
         let Some(publisher) = self
             .domain_participant
             .user_defined_publisher_list
@@ -631,6 +640,7 @@ impl DcpsDomainParticipant {
             QosKind::Default => publisher.default_datawriter_qos.clone(),
             QosKind::Specific(q) => q,
         };
+        let partition = publisher.qos.partition.clone();
         let Some(data_writer) = publisher
             .data_writer_list
             .iter_mut()
@@ -642,6 +652,17 @@ impl DcpsDomainParticipant {
         qos.is_consistent()?;
         if data_writer.enabled {
             data_writer.qos.check_immutability(&qos)?;
+        }
+        if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+            ac.check_create_datawriter(
+                perm_handle,
+                domain_id,
+                &data_writer.topic_name,
+                &qos,
+                &partition,
+                &qos.data_tags,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
         }
         data_writer.qos = qos;
 

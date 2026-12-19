@@ -32,6 +32,7 @@ use crate::{
         time::{Duration, Time},
     },
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     transport::types::{USER_DEFINED_READER_GROUP, USER_DEFINED_TOPIC, USER_DEFINED_WRITER_GROUP},
     xtypes::dynamic_type::DynamicType,
 };
@@ -221,8 +222,17 @@ impl DcpsDomainParticipant {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[tracing::instrument(skip(self, dcps_listener, type_support, spawner, transport_participant))]
-    pub fn create_topic(
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(skip(
+        self,
+        dcps_listener,
+        type_support,
+        spawner,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle
+    ))]
+    pub fn create_topic<Access: AccessControl>(
         &mut self,
         topic_name: String,
         type_name: String,
@@ -234,6 +244,8 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<InstanceHandle> {
         if BUILT_IN_TOPIC_NAME_LIST.contains(&topic_name.as_str()) {
             return Err(DdsError::BadParameter);
@@ -256,6 +268,23 @@ impl DcpsDomainParticipant {
             QosKind::Default => self.domain_participant.default_topic_qos.clone(),
             QosKind::Specific(q) => q,
         };
+
+        let security_config =
+            if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+                let topic_security_config = ac
+                    .get_topic_security_config(perm_handle, &topic_name)
+                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                ac.check_create_topic(
+                    perm_handle,
+                    self.domain_participant.domain_id,
+                    &topic_name,
+                    &qos,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                Some(topic_security_config)
+            } else {
+                None
+            };
 
         let topic_handle = InstanceHandle::new([
             self.domain_participant.instance_handle[0],
@@ -290,6 +319,7 @@ impl DcpsDomainParticipant {
             listener_sender,
             listener_mask,
             type_information,
+            security_config,
         );
 
         self.domain_participant

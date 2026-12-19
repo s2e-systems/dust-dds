@@ -19,6 +19,7 @@ use crate::{
         time::Time,
     },
     rtps::{stateful_writer::RtpsStatefulWriter, types::ChangeKind},
+    security::types::EndpointSecurityConfig,
     xtypes::dynamic_type::DynamicData,
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -47,6 +48,7 @@ pub struct UserDefinedDataWriter {
     /// wait_for_acknowledgments method
     pub wait_for_acknowledgments_notification: Vec<OneshotSender<DdsResult<()>>>,
     pub pending_write_sample: Option<PendingWriteSample>,
+    pub security_config: Option<EndpointSecurityConfig>,
 }
 
 impl Deref for UserDefinedDataWriter {
@@ -72,6 +74,7 @@ impl UserDefinedDataWriter {
         listener_mask: StatusMask,
         qos: DataWriterQos,
         key_holder_type: KeyHolderType,
+        security_config: Option<EndpointSecurityConfig>,
     ) -> Self {
         Self {
             writer: DataWriterEntity::new(
@@ -91,6 +94,7 @@ impl UserDefinedDataWriter {
             acknowledgement_notification: None,
             wait_for_acknowledgments_notification: Vec::new(),
             pending_write_sample: None,
+            security_config,
         }
     }
 
