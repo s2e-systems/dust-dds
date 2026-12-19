@@ -3347,3 +3347,1252 @@ fn remote_topic_discovery_calls_check_remote_topic_and_ignores_denied_topic() {
             .any(|n| n == "DeniedImplicitWriterTopic")
     );
 }
+
+#[derive(Debug, PartialEq, dust_dds::infrastructure::type_support::DdsType)]
+struct KeyedSecurityBehaviorTestMsg {
+    #[dust_dds(key)]
+    id: i32,
+    value: i32,
+}
+
+#[test]
+fn unauthenticated_remote_endpoints_respect_read_and_write_protection() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let ac_remote_called = Arc::new(AtomicBool::new(false));
+
+    let ac_flag1 = ac_remote_called.clone();
+    let ac_flag2 = ac_remote_called.clone();
+    let ac_flag3 = ac_remote_called.clone();
+    let ac_flag4 = ac_remote_called.clone();
+
+    let protected_cfg = EndpointSecurityConfig {
+        parent: TopicSecurityConfig {
+            is_read_protected: true,
+            is_write_protected: true,
+            is_discovery_protected: false,
+            is_liveliness_protected: false,
+        },
+        ..Default::default()
+    };
+    let unprotected_cfg = EndpointSecurityConfig {
+        parent: TopicSecurityConfig {
+            is_read_protected: false,
+            is_write_protected: false,
+            is_discovery_protected: false,
+            is_liveliness_protected: false,
+        },
+        ..Default::default()
+    };
+
+    let prot_w = protected_cfg.clone();
+    let unprot_w = unprotected_cfg.clone();
+    let prot_r = protected_cfg;
+    let unprot_r = unprotected_cfg;
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: true,
+                        is_access_protected: false,
+                        ..Default::default()
+                    })
+                })),
+                get_datawriter_security_config_fn: Some(Box::new(move |_, topic_name, _, _| {
+                    if topic_name == "ProtectedUnauthTopic" {
+                        Ok(prot_w.clone())
+                    } else {
+                        Ok(unprot_w.clone())
+                    }
+                })),
+                get_datareader_security_config_fn: Some(Box::new(move |_, topic_name, _, _| {
+                    if topic_name == "ProtectedUnauthTopic" {
+                        Ok(prot_r.clone())
+                    } else {
+                        Ok(unprot_r.clone())
+                    }
+                })),
+                check_remote_datawriter_fn: Some(Box::new(move |_, _, _| {
+                    ac_flag1.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_remote_datareader_fn: Some(Box::new(move |_, _, _| {
+                    ac_flag2.store(true, Ordering::SeqCst);
+                    Ok(Default::default())
+                })),
+                check_local_datawriter_match_fn: Some(Box::new(move |_, _, _, _| {
+                    ac_flag3.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_local_datareader_match_fn: Some(Box::new(move |_, _, _, _| {
+                    ac_flag4.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    // Unauthenticated remote participant (no security plugins).
+    let participant2 = factory
+        .create_participant(domain_id, QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    let prot_t1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "ProtectedUnauthTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let unprot_t1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "UnprotectedUnauthTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let sub1 = participant1
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let prot_w1 = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &prot_t1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let prot_r1 = sub1
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &prot_t1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let unprot_w1 = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &unprot_t1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let unprot_r1 = sub1
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &unprot_t1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let prot_t2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "ProtectedUnauthTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let unprot_t2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "UnprotectedUnauthTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub2 = participant2
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let sub2 = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _prot_w2 = pub2
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &prot_t2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _prot_r2 = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &prot_t2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _unprot_w2 = pub2
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &unprot_t2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _unprot_r2 = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &unprot_t2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if unprot_w1.get_matched_subscriptions().unwrap().len() == 2
+            && unprot_r1.get_matched_publications().unwrap().len() == 2
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Unprotected topic matching with unauthenticated participant timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Protected endpoints on participant1 only match local counterpart (len == 1), NOT participant2.
+    assert_eq!(prot_w1.get_matched_subscriptions().unwrap().len(), 1);
+    assert_eq!(prot_r1.get_matched_publications().unwrap().len(), 1);
+    assert!(!ac_remote_called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn authenticated_remote_endpoints_unprotected_topic_skips_access_control() {
+    use dust_dds::infrastructure::{
+        qos::{DataReaderQos, DataWriterQos},
+        qos_policy::ReliabilityQosPolicy,
+        sample_info::InstanceStateKind,
+        time::{Duration, DurationKind},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let any_endpoint_ac_called = Arc::new(AtomicBool::new(false));
+
+    let f1 = any_endpoint_ac_called.clone();
+    let f2 = any_endpoint_ac_called.clone();
+    let f3 = any_endpoint_ac_called.clone();
+    let f4 = any_endpoint_ac_called.clone();
+    let f5 = any_endpoint_ac_called.clone();
+    let f6 = any_endpoint_ac_called.clone();
+
+    let unprotected_cfg = EndpointSecurityConfig {
+        parent: TopicSecurityConfig {
+            is_read_protected: false,
+            is_write_protected: false,
+            is_discovery_protected: false,
+            is_liveliness_protected: false,
+        },
+        ..Default::default()
+    };
+
+    let u1 = unprotected_cfg.clone();
+    let u2 = unprotected_cfg.clone();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                get_datawriter_security_config_fn: Some(Box::new(move |_, _, _, _| Ok(u1.clone()))),
+                get_datareader_security_config_fn: Some(Box::new(move |_, _, _, _| Ok(u2.clone()))),
+                check_remote_datawriter_fn: Some(Box::new(move |_, _, _| {
+                    f1.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_remote_datareader_fn: Some(Box::new(move |_, _, _| {
+                    f2.store(true, Ordering::SeqCst);
+                    Ok(Default::default())
+                })),
+                check_local_datawriter_match_fn: Some(Box::new(move |_, _, _, _| {
+                    f3.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_local_datareader_match_fn: Some(Box::new(move |_, _, _, _| {
+                    f4.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_remote_datawriter_register_instance_fn: Some(Box::new(move |_, _, _, _| {
+                    f5.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                check_remote_datawriter_dispose_instance_fn: Some(Box::new(move |_, _, _, _| {
+                    f6.store(true, Ordering::SeqCst);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let topic1 = participant1
+        .create_topic::<KeyedSecurityBehaviorTestMsg>(
+            "AuthUnprotectedTopic",
+            "KeyedSecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let sub1 = participant1
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let mut reader_qos = DataReaderQos::default();
+    reader_qos.reliability = ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::Reliable,
+        max_blocking_time: DurationKind::Finite(Duration::new(1, 0)),
+    };
+    let reader1 = sub1
+        .create_datareader::<KeyedSecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Specific(reader_qos),
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<KeyedSecurityBehaviorTestMsg>(
+            "AuthUnprotectedTopic",
+            "KeyedSecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub2 = participant2
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let mut writer_qos = DataWriterQos::default();
+    writer_qos.reliability = ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::Reliable,
+        max_blocking_time: DurationKind::Finite(Duration::new(1, 0)),
+    };
+    let writer2 = pub2
+        .create_datawriter::<KeyedSecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Specific(writer_qos),
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if reader1.get_matched_publications().unwrap().len() == 1
+            && writer2.get_matched_subscriptions().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Unprotected authenticated endpoint matching timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    writer2
+        .write(KeyedSecurityBehaviorTestMsg { id: 1, value: 10 }, None)
+        .unwrap();
+    writer2
+        .write(KeyedSecurityBehaviorTestMsg { id: 1, value: 20 }, None)
+        .unwrap();
+    writer2
+        .dispose(KeyedSecurityBehaviorTestMsg { id: 1, value: 20 }, None)
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        let samples = reader1
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        if samples
+            .iter()
+            .any(|s| s.sample_info.instance_state == InstanceStateKind::NotAliveDisposed)
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Unprotected sample/dispose delivery timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert!(!any_endpoint_ac_called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn authenticated_remote_datawriter_checked_when_is_write_protected_true() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    enum Case {
+        BothOk,
+        CheckRemoteFails,
+        CheckLocalMatchFails,
+    }
+
+    for case in [
+        Case::BothOk,
+        Case::CheckRemoteFails,
+        Case::CheckLocalMatchFails,
+    ] {
+        let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+        let factory = DomainParticipantFactory::get_instance();
+        let remote_check_args = Arc::new(Mutex::new(None::<(u32, i32, String)>));
+        let match_check_called = Arc::new(AtomicBool::new(false));
+        let match_check_handles = Arc::new(Mutex::new(None::<(u32, u32)>));
+
+        let r_args = remote_check_args.clone();
+        let m_called = match_check_called.clone();
+        let m_handles = match_check_handles.clone();
+        let remote_ok = !matches!(case, Case::CheckRemoteFails);
+        let match_ok = !matches!(case, Case::CheckLocalMatchFails);
+
+        let participant1 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    validate_local_permissions_fn: Some(Box::new(|_, _| Ok(11))),
+                    validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(22))),
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: true,
+                            ..Default::default()
+                        })
+                    })),
+                    get_datareader_security_config_fn: Some(Box::new(|_, _, _, _| {
+                        Ok(EndpointSecurityConfig {
+                            parent: TopicSecurityConfig {
+                                is_read_protected: false,
+                                is_write_protected: true,
+                                is_discovery_protected: false,
+                                is_liveliness_protected: false,
+                            },
+                            ..Default::default()
+                        })
+                    })),
+                    check_remote_datawriter_fn: Some(Box::new(move |perm, dom, pub_data| {
+                        *r_args.lock().unwrap() =
+                            Some((*perm, dom, pub_data.topic_name().to_string()));
+                        if remote_ok {
+                            Ok(())
+                        } else {
+                            Err(SecurityException::default())
+                        }
+                    })),
+                    check_local_datareader_match_fn: Some(Box::new(
+                        move |local_perm, remote_perm, _, _| {
+                            m_called.store(true, Ordering::SeqCst);
+                            *m_handles.lock().unwrap() = Some((*local_perm, *remote_perm));
+                            if match_ok {
+                                Ok(())
+                            } else {
+                                Err(SecurityException::default())
+                            }
+                        },
+                    )),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let participant2 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: true,
+                            ..Default::default()
+                        })
+                    })),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let topic1 = participant1
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "WriteProtectedTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let sub1 = participant1
+            .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let reader1 = sub1
+            .create_datareader::<SecurityBehaviorTestMsg>(
+                &topic1,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let topic2 = participant2
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "WriteProtectedTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let pub2 = participant2
+            .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let _writer2 = pub2
+            .create_datawriter::<SecurityBehaviorTestMsg>(
+                &topic2,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let start = Instant::now();
+        while remote_check_args.lock().unwrap().is_none() {
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!("check_remote_datawriter was not invoked");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert_eq!(
+            *remote_check_args.lock().unwrap(),
+            Some((22, domain_id, "WriteProtectedTopic".to_string()))
+        );
+
+        match case {
+            Case::BothOk => {
+                let start = Instant::now();
+                while reader1.get_matched_publications().unwrap().len() != 1 {
+                    if start.elapsed() > std::time::Duration::from_secs(10) {
+                        panic!("Expected reader1 to match remote writer2");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                assert!(match_check_called.load(Ordering::SeqCst));
+                assert_eq!(*match_check_handles.lock().unwrap(), Some((11, 22)));
+            }
+            Case::CheckRemoteFails => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(!match_check_called.load(Ordering::SeqCst));
+                assert!(reader1.get_matched_publications().unwrap().is_empty());
+            }
+            Case::CheckLocalMatchFails => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(match_check_called.load(Ordering::SeqCst));
+                assert!(reader1.get_matched_publications().unwrap().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn authenticated_remote_datareader_checked_when_is_read_protected_true() {
+    use dust_dds::security::plugins::access_control::CheckRemoteDataReaderOut;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    enum Case {
+        BothOk,
+        CheckRemoteFails,
+        CheckLocalMatchFails,
+    }
+
+    for case in [
+        Case::BothOk,
+        Case::CheckRemoteFails,
+        Case::CheckLocalMatchFails,
+    ] {
+        let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+        let factory = DomainParticipantFactory::get_instance();
+        let remote_check_args = Arc::new(Mutex::new(None::<(u32, i32, String)>));
+        let match_check_called = Arc::new(AtomicBool::new(false));
+        let match_check_handles = Arc::new(Mutex::new(None::<(u32, u32)>));
+
+        let r_args = remote_check_args.clone();
+        let m_called = match_check_called.clone();
+        let m_handles = match_check_handles.clone();
+        let remote_ok = !matches!(case, Case::CheckRemoteFails);
+        let match_ok = !matches!(case, Case::CheckLocalMatchFails);
+
+        let participant1 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    validate_local_permissions_fn: Some(Box::new(|_, _| Ok(33))),
+                    validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(44))),
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: true,
+                            ..Default::default()
+                        })
+                    })),
+                    get_datawriter_security_config_fn: Some(Box::new(|_, _, _, _| {
+                        Ok(EndpointSecurityConfig {
+                            parent: TopicSecurityConfig {
+                                is_read_protected: true,
+                                is_write_protected: false,
+                                is_discovery_protected: false,
+                                is_liveliness_protected: false,
+                            },
+                            ..Default::default()
+                        })
+                    })),
+                    check_remote_datareader_fn: Some(Box::new(move |perm, dom, sub_data| {
+                        *r_args.lock().unwrap() =
+                            Some((*perm, dom, sub_data.topic_name().to_string()));
+                        if remote_ok {
+                            Ok(CheckRemoteDataReaderOut { relay_only: true })
+                        } else {
+                            Err(SecurityException::default())
+                        }
+                    })),
+                    check_local_datawriter_match_fn: Some(Box::new(
+                        move |local_perm, remote_perm, _, _| {
+                            m_called.store(true, Ordering::SeqCst);
+                            *m_handles.lock().unwrap() = Some((*local_perm, *remote_perm));
+                            if match_ok {
+                                Ok(())
+                            } else {
+                                Err(SecurityException::default())
+                            }
+                        },
+                    )),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let participant2 = factory
+            .participant_builder(domain_id)
+            .security(DdsSecurityPlugins {
+                access_control_plugin: StubAccessControl {
+                    get_participant_security_config_fn: Some(Box::new(|_| {
+                        Ok(ParticipantSecurityConfig {
+                            allow_unauthenticated_participants: false,
+                            is_access_protected: true,
+                            ..Default::default()
+                        })
+                    })),
+                    ..Default::default()
+                },
+                authentication_plugin: StubAuthentication::default(),
+                cryptographic_plugin: (),
+            })
+            .create()
+            .unwrap();
+
+        let topic1 = participant1
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "ReadProtectedTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let pub1 = participant1
+            .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let writer1 = pub1
+            .create_datawriter::<SecurityBehaviorTestMsg>(
+                &topic1,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let topic2 = participant2
+            .create_topic::<SecurityBehaviorTestMsg>(
+                "ReadProtectedTopic",
+                "SecurityBehaviorTestMsg",
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+        let sub2 = participant2
+            .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+            .unwrap();
+        let _reader2 = sub2
+            .create_datareader::<SecurityBehaviorTestMsg>(
+                &topic2,
+                QosKind::Default,
+                NO_LISTENER,
+                NO_STATUS,
+            )
+            .unwrap();
+
+        let start = Instant::now();
+        while remote_check_args.lock().unwrap().is_none() {
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!("check_remote_datareader was not invoked");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert_eq!(
+            *remote_check_args.lock().unwrap(),
+            Some((44, domain_id, "ReadProtectedTopic".to_string()))
+        );
+
+        match case {
+            Case::BothOk => {
+                let start = Instant::now();
+                while writer1.get_matched_subscriptions().unwrap().len() != 1 {
+                    if start.elapsed() > std::time::Duration::from_secs(10) {
+                        panic!("Expected writer1 to match remote reader2");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                assert!(match_check_called.load(Ordering::SeqCst));
+                assert_eq!(*match_check_handles.lock().unwrap(), Some((33, 44)));
+            }
+            Case::CheckRemoteFails => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(!match_check_called.load(Ordering::SeqCst));
+                assert!(writer1.get_matched_subscriptions().unwrap().is_empty());
+            }
+            Case::CheckLocalMatchFails => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(match_check_called.load(Ordering::SeqCst));
+                assert!(writer1.get_matched_subscriptions().unwrap().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn remote_endpoint_qos_change_rechecks_access_control_and_unmatches_on_failure() {
+    use dust_dds::infrastructure::{
+        qos::{DataReaderQos, DataWriterQos},
+        qos_policy::UserDataQosPolicy,
+    };
+    use dust_dds::security::plugins::access_control::CheckRemoteDataReaderOut;
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                get_datawriter_security_config_fn: Some(Box::new(|_, _, _, _| {
+                    Ok(EndpointSecurityConfig {
+                        parent: TopicSecurityConfig {
+                            is_read_protected: true,
+                            is_write_protected: true,
+                            is_discovery_protected: false,
+                            is_liveliness_protected: false,
+                        },
+                        ..Default::default()
+                    })
+                })),
+                get_datareader_security_config_fn: Some(Box::new(|_, _, _, _| {
+                    Ok(EndpointSecurityConfig {
+                        parent: TopicSecurityConfig {
+                            is_read_protected: true,
+                            is_write_protected: true,
+                            is_discovery_protected: false,
+                            is_liveliness_protected: false,
+                        },
+                        ..Default::default()
+                    })
+                })),
+                check_remote_datawriter_fn: Some(Box::new(|_, _, pub_data| {
+                    if pub_data.user_data().value == b"revoked" {
+                        Err(SecurityException::default())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                check_remote_datareader_fn: Some(Box::new(|_, _, sub_data| {
+                    if sub_data.user_data().value == b"revoked" {
+                        Err(SecurityException::default())
+                    } else {
+                        Ok(CheckRemoteDataReaderOut::default())
+                    }
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "EndpointQosRecheckTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let sub1 = participant1
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer1 = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let reader1 = sub1
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "EndpointQosRecheckTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub2 = participant2
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let sub2 = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let writer2 = pub2
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let reader2 = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    // Wait for both local + remote matches (len == 2 on each).
+    let start = Instant::now();
+    loop {
+        if writer1.get_matched_subscriptions().unwrap().len() == 2
+            && reader1.get_matched_publications().unwrap().len() == 2
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Initial endpoint matching timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Revoke remote writer2 and remote reader2 via QoS updates.
+    let mut dw_qos = DataWriterQos::default();
+    dw_qos.user_data = UserDataQosPolicy {
+        value: b"revoked".to_vec(),
+    };
+    writer2.set_qos(QosKind::Specific(dw_qos)).unwrap();
+
+    let mut dr_qos = DataReaderQos::default();
+    dr_qos.user_data = UserDataQosPolicy {
+        value: b"revoked".to_vec(),
+    };
+    reader2.set_qos(QosKind::Specific(dr_qos)).unwrap();
+
+    // Both remote endpoints should be unmatched on participant1 (leaving only local match == 1).
+    let start = Instant::now();
+    loop {
+        if writer1.get_matched_subscriptions().unwrap().len() == 1
+            && reader1.get_matched_publications().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Remote endpoint QoS recheck unmatch timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn remote_datawriter_register_and_dispose_instance_checks_enforced_when_write_protected() {
+    use dust_dds::infrastructure::{
+        qos::{DataReaderQos, DataWriterQos},
+        qos_policy::{HistoryQosPolicy, HistoryQosPolicyKind, ReliabilityQosPolicy},
+        sample_info::InstanceStateKind,
+        time::{Duration, DurationKind},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+    let register_calls = Arc::new(AtomicUsize::new(0));
+    let dispose_calls = Arc::new(AtomicUsize::new(0));
+    let allow_dispose = Arc::new(AtomicBool::new(false));
+    let allow_second_instance = Arc::new(AtomicBool::new(false));
+
+    let reg_calls = register_calls.clone();
+    let disp_calls = dispose_calls.clone();
+    let allow_disp = allow_dispose.clone();
+    let allow_inst2 = allow_second_instance.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                validate_remote_permissions_fn: Some(Box::new(|_, _| Ok(88))),
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                get_datareader_security_config_fn: Some(Box::new(|_, _, _, _| {
+                    Ok(EndpointSecurityConfig {
+                        parent: TopicSecurityConfig {
+                            is_read_protected: false,
+                            is_write_protected: true,
+                            is_discovery_protected: false,
+                            is_liveliness_protected: false,
+                        },
+                        ..Default::default()
+                    })
+                })),
+                check_remote_datawriter_register_instance_fn: Some(Box::new(
+                    move |perm, reader, _, _| {
+                        assert_eq!(*perm, 88);
+                        assert_eq!(reader.topic_name(), "InstanceProtectedTopic");
+                        let count = reg_calls.fetch_add(1, Ordering::SeqCst);
+                        if count == 0 || allow_inst2.load(Ordering::SeqCst) {
+                            Ok(())
+                        } else {
+                            Err(SecurityException::default())
+                        }
+                    },
+                )),
+                check_remote_datawriter_dispose_instance_fn: Some(Box::new(
+                    move |perm, reader, _, _| {
+                        assert_eq!(*perm, 88);
+                        assert_eq!(reader.topic_name(), "InstanceProtectedTopic");
+                        disp_calls.fetch_add(1, Ordering::SeqCst);
+                        if allow_disp.load(Ordering::SeqCst) {
+                            Ok(())
+                        } else {
+                            Err(SecurityException::default())
+                        }
+                    },
+                )),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        allow_unauthenticated_participants: false,
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        })
+        .create()
+        .unwrap();
+
+    let topic1 = participant1
+        .create_topic::<KeyedSecurityBehaviorTestMsg>(
+            "InstanceProtectedTopic",
+            "KeyedSecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let sub1 = participant1
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let mut reader_qos = DataReaderQos::default();
+    reader_qos.reliability = ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::Reliable,
+        max_blocking_time: DurationKind::Finite(Duration::new(1, 0)),
+    };
+    reader_qos.history = HistoryQosPolicy {
+        kind: HistoryQosPolicyKind::KeepAll,
+    };
+    let reader1 = sub1
+        .create_datareader::<KeyedSecurityBehaviorTestMsg>(
+            &topic1,
+            QosKind::Specific(reader_qos),
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let topic2 = participant2
+        .create_topic::<KeyedSecurityBehaviorTestMsg>(
+            "InstanceProtectedTopic",
+            "KeyedSecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub2 = participant2
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let mut writer_qos = DataWriterQos::default();
+    writer_qos.reliability = ReliabilityQosPolicy {
+        kind: ReliabilityQosPolicyKind::Reliable,
+        max_blocking_time: DurationKind::Finite(Duration::new(1, 0)),
+    };
+    writer_qos.history = HistoryQosPolicy {
+        kind: HistoryQosPolicyKind::KeepAll,
+    };
+    let writer2 = pub2
+        .create_datawriter::<KeyedSecurityBehaviorTestMsg>(
+            &topic2,
+            QosKind::Specific(writer_qos),
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if reader1.get_matched_publications().unwrap().len() == 1
+            && writer2.get_matched_subscriptions().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Instance protection endpoint matching timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // 1. First sample for key id=1 -> allowed (register_calls becomes 1).
+    writer2
+        .write(KeyedSecurityBehaviorTestMsg { id: 1, value: 10 }, None)
+        .unwrap();
+    // 2. Second sample for key id=1 (ViewState::NotNew) -> must NOT invoke register check again.
+    writer2
+        .write(KeyedSecurityBehaviorTestMsg { id: 1, value: 20 }, None)
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        let samples = reader1
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        if samples.len() >= 2 {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Samples for allowed instance id=1 timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(register_calls.load(Ordering::SeqCst), 1);
+
+    // 3. First sample for key id=2 -> denied by check_remote_datawriter_register_instance.
+    writer2
+        .write(KeyedSecurityBehaviorTestMsg { id: 2, value: 99 }, None)
+        .unwrap();
+
+    let start = Instant::now();
+    while register_calls.load(Ordering::SeqCst) < 2 {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("check_remote_datawriter_register_instance was not called for id=2");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let samples = reader1
+        .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+        .unwrap_or_default();
+    assert!(
+        !samples
+            .iter()
+            .any(|s| s.data.as_ref().is_some_and(|d| d.id == 2))
+    );
+
+    // 4. Dispose key id=1 while check_remote_datawriter_dispose_instance returns Err -> ignored.
+    writer2
+        .dispose(KeyedSecurityBehaviorTestMsg { id: 1, value: 20 }, None)
+        .unwrap();
+
+    let start = Instant::now();
+    while dispose_calls.load(Ordering::SeqCst) < 1 {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("check_remote_datawriter_dispose_instance was not called");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let samples = reader1
+        .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+        .unwrap_or_default();
+    assert!(
+        !samples
+            .iter()
+            .any(|s| s.sample_info.instance_state == InstanceStateKind::NotAliveDisposed)
+    );
+
+    // 5. Allow dispose and dispose key id=1 again -> delivered as NotAliveDisposed.
+    allow_dispose.store(true, Ordering::SeqCst);
+    writer2
+        .dispose(KeyedSecurityBehaviorTestMsg { id: 1, value: 20 }, None)
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        let samples = reader1
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        if samples
+            .iter()
+            .any(|s| s.sample_info.instance_state == InstanceStateKind::NotAliveDisposed)
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Allowed dispose was not delivered");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(dispose_calls.load(Ordering::SeqCst) >= 2);
+}

@@ -67,11 +67,21 @@ use crate::{
 };
 
 impl DcpsDomainParticipant {
-    #[tracing::instrument(skip(self))]
-    pub fn process_user_defined_received_cache_changes(&mut self, reception_timestamp: Time) {
+    #[tracing::instrument(skip(self, access_control_plugin, remote_handles))]
+    pub fn process_user_defined_received_cache_changes<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
+        &mut self,
+        reception_timestamp: Time,
+        mut access_control_plugin: Option<&mut Access>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+    ) {
+        let security_enabled = self.security_info.is_some();
         let dcps_sender = self.dcps_sender.clone();
         let domain_id = self.domain_participant.domain_id;
         let dp_instance_handle = self.domain_participant.instance_handle;
+        let local_prefix = Guid::from(<[u8; 16]>::from(dp_instance_handle)).prefix();
         let dp_listener_mask = self.domain_participant.listener_mask;
         let dp_listener_sender = &self.domain_participant.listener_sender;
         let discovered_participant_list = &mut self.domain_participant.discovered_participant_list;
@@ -83,7 +93,8 @@ impl DcpsDomainParticipant {
             let subscriber_handle = subscriber.subscriber_entity.instance_handle;
             let subscriber_listener_mask = subscriber.listener_mask;
             let subscriber_listener_sender = subscriber.listener_sender.clone();
-            let subscriber_presentation = subscriber.subscriber_entity.qos.presentation.clone();
+            let subscriber_qos = subscriber.subscriber_entity.qos.clone();
+            let subscriber_presentation = subscriber_qos.presentation.clone();
             let (subscriber_status_condition, data_reader_list) = (
                 &mut subscriber.status_condition,
                 &mut subscriber.data_reader_list,
@@ -118,8 +129,7 @@ impl DcpsDomainParticipant {
                         .iter()
                         .find(|t| t.topic_name == data_reader.topic_name);
 
-                    let reader_type_name = if let Some(content_filtered_topic) =
-                        content_filtered_topic
+                    let reader_topic = if let Some(content_filtered_topic) = content_filtered_topic
                     {
                         let Some(reader_topic) = locally_created_topic_list
                             .iter()
@@ -128,7 +138,7 @@ impl DcpsDomainParticipant {
                             tracing::warn!(topic_name = ?data_reader.topic_name, "Failed to find related_topic_name for reader");
                             continue;
                         };
-                        &reader_topic.type_name
+                        reader_topic
                     } else {
                         let Some(reader_topic) = locally_created_topic_list
                             .iter()
@@ -137,8 +147,59 @@ impl DcpsDomainParticipant {
                             tracing::warn!(topic_name = ?data_reader.topic_name, "Failed to find topic for reader");
                             continue;
                         };
-                        &reader_topic.type_name
+                        reader_topic
                     };
+                    let reader_type_name = &reader_topic.type_name;
+                    let is_write_protected = data_reader
+                        .security_config
+                        .as_ref()
+                        .map(|c| c.parent.is_write_protected)
+                        .or_else(|| {
+                            reader_topic
+                                .security_config
+                                .as_ref()
+                                .map(|c| c.is_write_protected)
+                        })
+                        .unwrap_or(false);
+                    let local_subscription_data =
+                        (security_enabled && is_write_protected).then(|| {
+                            crate::builtin_topics::SubscriptionBuiltinTopicData {
+                                key: BuiltInTopicKey {
+                                    value: data_reader.transport_reader.guid().into(),
+                                },
+                                participant_key: BuiltInTopicKey {
+                                    value: dp_instance_handle.into(),
+                                },
+                                topic_name: reader_topic.topic_name.to_string().into(),
+                                type_name: reader_topic.type_name.to_string().into(),
+                                type_information: None,
+                                durability: data_reader.qos.durability.clone(),
+                                deadline: data_reader.qos.deadline.clone(),
+                                latency_budget: data_reader.qos.latency_budget.clone(),
+                                liveliness: data_reader.qos.liveliness.clone(),
+                                reliability: data_reader.qos.reliability.clone(),
+                                ownership: data_reader.qos.ownership.clone(),
+                                destination_order: data_reader.qos.destination_order.clone(),
+                                user_data: data_reader.qos.user_data.clone(),
+                                time_based_filter: data_reader.qos.time_based_filter.clone(),
+                                presentation: subscriber_qos.presentation.clone(),
+                                partition: subscriber_qos.partition.clone(),
+                                topic_data: reader_topic.qos.topic_data.clone(),
+                                group_data: subscriber_qos.group_data.clone(),
+                                representation: data_reader.qos.representation.clone(),
+                                type_consistency: data_reader.qos.type_consistency.clone(),
+                                protection_info: data_reader
+                                    .security_config
+                                    .as_ref()
+                                    .map(Into::into)
+                                    .unwrap_or_default(),
+                                symmetric_cipher: data_reader
+                                    .security_config
+                                    .as_ref()
+                                    .map(|c| c.algorithm_info.symmetric_cipher)
+                                    .unwrap_or_default(),
+                            }
+                        });
 
                     let changes_len = data_reader.transport_reader.available_changes().count();
                     let data_reader_handle = data_reader.instance_handle;
@@ -353,6 +414,25 @@ impl DcpsDomainParticipant {
                                     }
                                 }
                             };
+
+                        if let Some(local_sub_data) = &local_subscription_data {
+                            let instance_exists = data_reader.has_instance(&change_instance_handle);
+                            if !crate::dcps::dcps_domain_participant::security_methods::check_remote_datawriter_instance_access(
+                                local_prefix,
+                                security_enabled,
+                                is_write_protected,
+                                discovered_participant_list,
+                                cache_change.writer_guid,
+                                cache_change.kind,
+                                instance_exists,
+                                local_sub_data,
+                                &change_instance_handle,
+                                access_control_plugin.as_deref_mut(),
+                                remote_handles,
+                            ) {
+                                return true;
+                            }
+                        }
 
                         match data_reader.add_reader_change(
                             cache_change.writer_guid,
@@ -686,6 +766,7 @@ impl DcpsDomainParticipant {
         mut auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
         mut access_control_plugin: Option<&mut Access>,
+        local_permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         // 1. SPDP Participant Reader
@@ -967,7 +1048,12 @@ impl DcpsDomainParticipant {
                 }
             }
         }
-        self.process_discovered_writers(reception_timestamp);
+        self.process_discovered_writers(
+            reception_timestamp,
+            access_control_plugin.as_deref_mut(),
+            local_permissions_handle,
+            remote_handles,
+        );
 
         // 4. SEDP Subscriptions Reader & Subscriptions Secure Reader
         while let Some(cache_change) = self
@@ -1029,7 +1115,12 @@ impl DcpsDomainParticipant {
                 }
             }
         }
-        self.process_discovered_readers(reception_timestamp);
+        self.process_discovered_readers(
+            reception_timestamp,
+            access_control_plugin.as_deref_mut(),
+            local_permissions_handle,
+            remote_handles,
+        );
 
         // 5. TypeLookup Request Reader (non-secure and secure)
         while let Some(cache_change) = self
@@ -1114,8 +1205,18 @@ impl DcpsDomainParticipant {
             }
         }
         if type_lookup_reply_received {
-            self.process_discovered_readers(reception_timestamp);
-            self.process_discovered_writers(reception_timestamp);
+            self.process_discovered_readers(
+                reception_timestamp,
+                access_control_plugin.as_deref_mut(),
+                local_permissions_handle,
+                remote_handles,
+            );
+            self.process_discovered_writers(
+                reception_timestamp,
+                access_control_plugin.as_deref_mut(),
+                local_permissions_handle,
+                remote_handles,
+            );
         }
 
         // 7. Participant Message Reader & Secure Participant Message Reader (Liveliness)

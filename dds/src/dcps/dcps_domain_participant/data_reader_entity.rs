@@ -819,6 +819,10 @@ impl<T> DataReaderEntity<T> {
         }
     }
 
+    pub fn has_instance(&self, instance_handle: &InstanceHandle) -> bool {
+        self.instances.iter().any(|x| x.handle() == instance_handle)
+    }
+
     #[tracing::instrument(skip(self))]
     pub fn add_reader_change(
         &mut self,

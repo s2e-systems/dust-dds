@@ -12,7 +12,11 @@ use crate::{
 };
 
 impl DcpsDomainParticipant {
-    pub fn handle<Access: AccessControl>(
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: AccessControl,
+    >(
         &mut self,
         message: DomainParticipantMail,
         now: Time,
@@ -20,6 +24,7 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl RtpsParticipant,
         access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> DcpsReply {
         match message {
             // Participant
@@ -204,6 +209,7 @@ impl DcpsDomainParticipant {
                     transport_participant,
                     access_control_plugin,
                     permissions_handle,
+                    remote_handles,
                 ))
             }
             DomainParticipantMail::DeleteDataWriter(p) => DcpsReply::Ok(self.delete_data_writer(
@@ -254,6 +260,7 @@ impl DcpsDomainParticipant {
                     transport_participant,
                     access_control_plugin,
                     permissions_handle,
+                    remote_handles,
                 ))
             }
             DomainParticipantMail::DeleteDataReader(p) => DcpsReply::Ok(self.delete_data_reader(
@@ -388,6 +395,9 @@ impl DcpsDomainParticipant {
                 now,
                 self.enable_type_information,
                 transport_participant,
+                access_control_plugin,
+                permissions_handle,
+                remote_handles,
             )),
             DomainParticipantMail::SetDataWriterQos(m) => DcpsReply::Ok(self.set_data_writer_qos(
                 &m.publisher_handle,
@@ -398,6 +408,7 @@ impl DcpsDomainParticipant {
                 transport_participant,
                 access_control_plugin,
                 permissions_handle,
+                remote_handles,
             )),
 
             // Reader
@@ -407,6 +418,9 @@ impl DcpsDomainParticipant {
                 now,
                 self.enable_type_information,
                 transport_participant,
+                access_control_plugin,
+                permissions_handle,
+                remote_handles,
             )),
             DomainParticipantMail::Read(p) => DcpsReply::Samples(self.read(
                 &p.subscriber_handle,
@@ -478,6 +492,7 @@ impl DcpsDomainParticipant {
                 transport_participant,
                 access_control_plugin,
                 permissions_handle,
+                remote_handles,
             )),
             DomainParticipantMail::GetDataReaderQos(m) => DcpsReply::DataReaderQos(
                 self.get_data_reader_qos(&m.subscriber_handle, &m.data_reader_handle)

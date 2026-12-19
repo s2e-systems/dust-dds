@@ -1,7 +1,10 @@
 use alloc::{vec, vec::Vec};
 
 use crate::{
-    builtin_topics::{ParticipantBuiltinTopicData, TopicBuiltinTopicData},
+    builtin_topics::{
+        ParticipantBuiltinTopicData, PublicationBuiltinTopicData, SubscriptionBuiltinTopicData,
+        TopicBuiltinTopicData,
+    },
     dcps::{
         builtin_topics::{MessageIdentity, ParticipantGenericMessage},
         dcps_domain_participant::participant_entity::{
@@ -9,9 +12,11 @@ use crate::{
         },
     },
     infrastructure::{
+        domain::DomainId,
         instance::InstanceHandle,
         time::{Duration, Time},
     },
+    rtps::types::ChangeKind,
     security::{
         builtin_constants::{
             ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER,
@@ -72,6 +77,185 @@ pub(crate) fn remove_remote_handles<Auth: Authentication, Access: AccessControl>
     prefix: GuidPrefix,
 ) {
     remote_handles.retain(|r| r.guid_prefix != prefix);
+}
+
+/// Checks AccessControl permissions before matching a local `DataWriter` with a
+/// discovered remote `DataReader` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.11, 9.4.2.9.13).
+/// Returns `Some(relay_only)` if matching is allowed, or `None` if denied.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datareader_access<Auth: Authentication, Access: AccessControl>(
+    local_prefix: GuidPrefix,
+    domain_id: DomainId,
+    security_enabled: bool,
+    is_read_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    remote_reader_guid: Guid,
+    local_publication_data: &PublicationBuiltinTopicData,
+    remote_subscription_data: &SubscriptionBuiltinTopicData,
+    access_control_plugin: Option<&mut Access>,
+    local_permissions_handle: Option<&Access::PermissionsHandle>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> Option<bool> {
+    if !security_enabled || remote_reader_guid.prefix() == local_prefix {
+        return Some(false);
+    }
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == remote_reader_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return if is_read_protected { None } else { Some(false) };
+    }
+    if !is_read_protected {
+        return Some(false);
+    }
+    let Some(access_control) = access_control_plugin else {
+        return Some(false);
+    };
+    let remote_perm = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == remote_reader_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())?;
+    let out = access_control
+        .check_remote_datareader(remote_perm, domain_id, remote_subscription_data)
+        .ok()?;
+    if let Some(local_perm) = local_permissions_handle {
+        access_control
+            .check_local_datawriter_match(
+                local_perm,
+                remote_perm,
+                local_publication_data,
+                remote_subscription_data,
+            )
+            .ok()?;
+    }
+    Some(out.relay_only)
+}
+
+/// Checks AccessControl permissions before matching a local `DataReader` with a
+/// discovered remote `DataWriter` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.10, 9.4.2.9.14).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datawriter_access<Auth: Authentication, Access: AccessControl>(
+    local_prefix: GuidPrefix,
+    domain_id: DomainId,
+    security_enabled: bool,
+    is_write_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    remote_writer_guid: Guid,
+    local_subscription_data: &SubscriptionBuiltinTopicData,
+    remote_publication_data: &PublicationBuiltinTopicData,
+    access_control_plugin: Option<&mut Access>,
+    local_permissions_handle: Option<&Access::PermissionsHandle>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> bool {
+    if !security_enabled || remote_writer_guid.prefix() == local_prefix {
+        return true;
+    }
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == remote_writer_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return !is_write_protected;
+    }
+    if !is_write_protected {
+        return true;
+    }
+    let Some(access_control) = access_control_plugin else {
+        return true;
+    };
+    let Some(remote_perm) = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == remote_writer_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())
+    else {
+        return false;
+    };
+    if access_control
+        .check_remote_datawriter(remote_perm, domain_id, remote_publication_data)
+        .is_err()
+    {
+        return false;
+    }
+    if let Some(local_perm) = local_permissions_handle {
+        if access_control
+            .check_local_datareader_match(
+                local_perm,
+                remote_perm,
+                local_subscription_data,
+                remote_publication_data,
+            )
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks instance-level AccessControl permissions (`check_remote_datawriter_register_instance`
+/// and `check_remote_datawriter_dispose_instance`) when receiving a sample from a remote
+/// `DataWriter` on a write-protected `DataReader` (Section 9.8.8.2 Figure 27).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datawriter_instance_access<
+    Auth: Authentication,
+    Access: AccessControl,
+>(
+    local_prefix: GuidPrefix,
+    security_enabled: bool,
+    is_write_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    writer_guid: Guid,
+    change_kind: ChangeKind,
+    instance_exists: bool,
+    local_subscription_data: &SubscriptionBuiltinTopicData,
+    instance_handle: &InstanceHandle,
+    access_control_plugin: Option<&mut Access>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> bool {
+    if !security_enabled || !is_write_protected || writer_guid.prefix() == local_prefix {
+        return true;
+    }
+    let Some(access_control) = access_control_plugin else {
+        return true;
+    };
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == writer_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return true;
+    }
+    let Some(remote_perm) = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == writer_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())
+    else {
+        return false;
+    };
+    let publication_handle = InstanceHandle::new(writer_guid.into());
+    if matches!(change_kind, ChangeKind::Alive | ChangeKind::AliveFiltered) && !instance_exists {
+        access_control
+            .check_remote_datawriter_register_instance(
+                remote_perm,
+                local_subscription_data,
+                &publication_handle,
+                instance_handle,
+            )
+            .is_ok()
+    } else if matches!(
+        change_kind,
+        ChangeKind::NotAliveDisposed | ChangeKind::NotAliveDisposedUnregistered
+    ) && instance_exists
+    {
+        access_control
+            .check_remote_datawriter_dispose_instance(
+                remote_perm,
+                local_subscription_data,
+                &publication_handle,
+                instance_handle,
+            )
+            .is_ok()
+    } else {
+        true
+    }
 }
 
 impl DcpsDomainParticipant {

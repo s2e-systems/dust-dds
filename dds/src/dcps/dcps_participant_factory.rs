@@ -548,6 +548,7 @@ impl DcpsParticipantFactory {
                             &mut transport_participant,
                             security.as_mut().map(|s| &mut s.access_control_plugin),
                             local_permissions_handle.as_ref(),
+                            &remote_auth_handles,
                         );
                         let should_terminate = is_delete && matches!(&reply, DcpsReply::Ok(Ok(())));
                         reply_sender.send(reply);
@@ -593,10 +594,15 @@ impl DcpsParticipantFactory {
                             auth_plugin,
                             local_identity_handle.as_ref(),
                             access_control_plugin,
+                            local_permissions_handle.as_ref(),
                             &mut remote_auth_handles,
                         );
                         dcps_participant.notify_find_topic_senders(now);
-                        dcps_participant.process_user_defined_received_cache_changes(now);
+                        dcps_participant.process_user_defined_received_cache_changes(
+                            now,
+                            security.as_mut().map(|s| &mut s.access_control_plugin),
+                            &remote_auth_handles,
+                        );
                         dcps_participant
                             .request_topic_type_representation(now, &mut transport_participant);
                         dcps_participant.write_messages(now, &mut transport_participant);
