@@ -118,6 +118,11 @@ pub struct IgnoreParticipantMail {
     pub handle: InstanceHandle,
 }
 
+pub struct IgnoreTopicMail {
+    pub participant_handle: InstanceHandle,
+    pub handle: InstanceHandle,
+}
+
 pub struct IgnoreSubscriptionMail {
     pub participant_handle: InstanceHandle,
     pub handle: InstanceHandle,
@@ -577,6 +582,7 @@ pub enum DomainParticipantMail {
     FindTopic(FindTopicMail),
     LookupTopicdescription(LookupTopicdescriptionMail),
     IgnoreParticipant(IgnoreParticipantMail),
+    IgnoreTopic(IgnoreTopicMail),
     IgnoreSubscription(IgnoreSubscriptionMail),
     IgnorePublication(IgnorePublicationMail),
     DeleteContainedEntities(DeleteContainedEntitiesMail),
@@ -860,6 +866,21 @@ impl Operation for IgnoreParticipantMail {
 
     fn into_mail(self) -> DomainParticipantMail {
         DomainParticipantMail::IgnoreParticipant(self)
+    }
+
+    fn extract_reply(reply: DcpsReply) -> DdsResult<Self::Output> {
+        match reply {
+            DcpsReply::Ok(res) => res,
+            other => panic!("expected Ok reply, got {:?}", other),
+        }
+    }
+}
+
+impl Operation for IgnoreTopicMail {
+    type Output = ();
+
+    fn into_mail(self) -> DomainParticipantMail {
+        DomainParticipantMail::IgnoreTopic(self)
     }
 
     fn extract_reply(reply: DcpsReply) -> DdsResult<Self::Output> {

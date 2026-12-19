@@ -484,7 +484,7 @@ impl DcpsParticipantFactory {
             ignored_participants: BTreeSet::new(),
             ignored_publications: BTreeSet::new(),
             ignored_subscriptions: BTreeSet::new(),
-            _ignored_topic_list: BTreeSet::new(),
+            ignored_topics: BTreeSet::new(),
             listener_sender,
             listener_mask,
             find_topic_sender_list: Vec::new(),
