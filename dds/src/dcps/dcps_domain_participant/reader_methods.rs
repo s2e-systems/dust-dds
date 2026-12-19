@@ -32,6 +32,7 @@ use crate::{
         time::Time,
     },
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     xtypes::{
         deserializer::deserialize_top_level_type,
         dynamic_type::{DynamicData, DynamicType},
@@ -346,8 +347,13 @@ impl DcpsDomainParticipant {
         Ok(data_reader.get_matched_publications())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn set_data_reader_qos(
+    #[tracing::instrument(skip(
+        self,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle
+    ))]
+    pub fn set_data_reader_qos<Access: AccessControl>(
         &mut self,
         subscriber_handle: &InstanceHandle,
         data_reader_handle: &InstanceHandle,
@@ -355,7 +361,10 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<()> {
+        let domain_id = self.domain_participant.domain_id;
         let Some(subscriber) = self
             .domain_participant
             .user_defined_subscriber_list
@@ -368,6 +377,7 @@ impl DcpsDomainParticipant {
             QosKind::Default => subscriber.default_data_reader_qos.clone(),
             QosKind::Specific(q) => q,
         };
+        let partition = subscriber.subscriber_entity.qos.partition.clone();
         let Some(data_reader) = subscriber
             .data_reader_list
             .iter_mut()
@@ -379,6 +389,25 @@ impl DcpsDomainParticipant {
         qos.is_consistent()?;
         if data_reader.enabled {
             data_reader.qos.check_immutability(&qos)?
+        }
+
+        if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+            let actual_topic_name = self
+                .domain_participant
+                .content_filtered_topic_list
+                .iter()
+                .find(|x| x.topic_name == data_reader.topic_name)
+                .map(|x| x.related_topic_name.clone())
+                .unwrap_or_else(|| data_reader.topic_name.clone());
+            ac.check_create_datareader(
+                perm_handle,
+                domain_id,
+                &actual_topic_name,
+                &qos,
+                &partition,
+                &qos.data_tags,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
         }
 
         data_reader.qos = qos;

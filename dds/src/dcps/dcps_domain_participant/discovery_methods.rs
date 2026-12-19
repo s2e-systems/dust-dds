@@ -625,8 +625,16 @@ impl DcpsDomainParticipant {
             topic_data,
             group_data: publisher.qos.group_data.clone(),
             representation: data_writer.qos.representation.clone(),
-            protection_info: Default::default(),
-            symmetric_cipher: Default::default(),
+            protection_info: data_writer
+                .security_config
+                .as_ref()
+                .map(Into::into)
+                .unwrap_or_default(),
+            symmetric_cipher: data_writer
+                .security_config
+                .as_ref()
+                .map(|c| c.algorithm_info.symmetric_cipher)
+                .unwrap_or_default(),
         };
         let writer_proxy = WriterProxy {
             remote_writer_guid: data_writer.transport_writer.guid(),
@@ -635,10 +643,10 @@ impl DcpsDomainParticipant {
             unicast_locator_list: vec![],
             multicast_locator_list: vec![],
         };
-        let is_discovery_protected = self
-            .security_info
+        let is_discovery_protected = data_writer
+            .security_config
             .as_ref()
-            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+            .is_some_and(|c| c.parent.is_discovery_protected);
         let sample_instance_handle = data_writer.transport_writer.guid().into();
         let data_tags = data_writer.qos.data_tags.clone();
 
@@ -708,10 +716,10 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
         let timestamp = now;
-        let is_discovery_protected = self
-            .security_info
+        let is_discovery_protected = data_writer
+            .security_config
             .as_ref()
-            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+            .is_some_and(|c| c.parent.is_discovery_protected);
         let topic_key_data = BuiltInTopicKey {
             value: data_writer.transport_writer.guid().into(),
         };
@@ -827,8 +835,16 @@ impl DcpsDomainParticipant {
             group_data: subscriber.subscriber_entity.qos.group_data.clone(),
             representation: data_reader.qos.representation.clone(),
             type_consistency: data_reader.qos.type_consistency.clone(),
-            protection_info: Default::default(),
-            symmetric_cipher: Default::default(),
+            protection_info: data_reader
+                .security_config
+                .as_ref()
+                .map(Into::into)
+                .unwrap_or_default(),
+            symmetric_cipher: data_reader
+                .security_config
+                .as_ref()
+                .map(|c| c.algorithm_info.symmetric_cipher)
+                .unwrap_or_default(),
         };
         let reader_proxy = ReaderProxy {
             remote_reader_guid: data_reader.transport_reader.guid(),
@@ -840,10 +856,10 @@ impl DcpsDomainParticipant {
             multicast_locator_list: vec![],
             expects_inline_qos: false,
         };
-        let is_discovery_protected = self
-            .security_info
+        let is_discovery_protected = data_reader
+            .security_config
             .as_ref()
-            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+            .is_some_and(|c| c.parent.is_discovery_protected);
         let sample_instance_handle = data_reader.transport_reader.guid().into();
         let data_tags = data_reader.qos.data_tags.clone();
 
@@ -913,10 +929,10 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
         let timestamp = now;
-        let is_discovery_protected = self
-            .security_info
+        let is_discovery_protected = data_reader
+            .security_config
             .as_ref()
-            .is_some_and(|s| s.participant_security_config.is_discovery_protected);
+            .is_some_and(|c| c.parent.is_discovery_protected);
         let topic_key_data = BuiltInTopicKey {
             value: data_reader.transport_reader.guid().into(),
         };

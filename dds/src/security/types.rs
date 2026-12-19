@@ -498,6 +498,20 @@ pub type EndpointSecurityAttributesMask = u32;
 /// PluginEndpointSecurityAttributesMask type as defined in Section 7.3.24 of the DDS Security specification.
 pub type PluginEndpointSecurityAttributesMask = u32;
 
+/// Flag indicating read access is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_READ_PROTECTED: u32 = 0x0000_0001 << 0;
+/// Flag indicating write access is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_WRITE_PROTECTED: u32 = 0x0000_0001 << 1;
+/// Flag indicating discovery is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_PROTECTED: u32 = 0x0000_0001 << 2;
+/// Flag indicating submessage is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_PROTECTED: u32 = 0x0000_0001 << 3;
+/// Flag indicating payload is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_PAYLOAD_PROTECTED: u32 = 0x0000_0001 << 4;
+/// Flag indicating key is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_KEY_PROTECTED: u32 = 0x0000_0001 << 5;
+/// Flag indicating liveliness is protected in [`EndpointSecurityAttributesMask`].
+pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_PROTECTED: u32 = 0x0000_0001 << 6;
 /// Flag indicating whether the mask is valid in EndpointSecurityProtectionInfo.
 pub const ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_VALID: u32 = 0x1 << 31;
 
@@ -612,6 +626,38 @@ pub struct EndpointSecurityConfig {
     pub ac_endpoint_properties: PropertySeq,
     /// Endpoint security algorithm info.
     pub algorithm_info: EndpointSecurityAlgorithmInfo,
+}
+
+impl From<&EndpointSecurityConfig> for EndpointSecurityProtectionInfo {
+    fn from(config: &EndpointSecurityConfig) -> Self {
+        let mut mask = ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_VALID;
+        if config.parent.is_read_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_READ_PROTECTED;
+        }
+        if config.parent.is_write_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_WRITE_PROTECTED;
+        }
+        if config.parent.is_discovery_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_PROTECTED;
+        }
+        if config.is_submessage_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_PROTECTED;
+        }
+        if config.is_payload_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_PAYLOAD_PROTECTED;
+        }
+        if config.is_key_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_KEY_PROTECTED;
+        }
+        if config.parent.is_liveliness_protected {
+            mask |= ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_PROTECTED;
+        }
+
+        Self {
+            endpoint_security_attributes: mask,
+            plugin_endpoint_security_attributes: config.plugin_endpoint_attributes,
+        }
+    }
 }
 
 /// CryptoTransformKeyRevision type as defined in Section 7.3.17 of the DDS Security specification.

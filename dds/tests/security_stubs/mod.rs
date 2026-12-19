@@ -321,6 +321,59 @@ pub struct StubAccessControl {
         Option<Box<dyn FnMut(&u32) -> Result<PermissionsToken, SecurityException> + Send>>,
     pub get_participant_security_config_fn:
         Option<Box<dyn FnMut(&u32) -> Result<ParticipantSecurityConfig, SecurityException> + Send>>,
+    pub check_create_datawriter_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    DomainId,
+                    &str,
+                    &DataWriterQos,
+                    &PartitionQosPolicy,
+                    &DataTagQosPolicy,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_create_datareader_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    DomainId,
+                    &str,
+                    &DataReaderQos,
+                    &PartitionQosPolicy,
+                    &DataTagQosPolicy,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_create_topic_fn: Option<
+        Box<dyn FnMut(&u32, DomainId, &str, &TopicQos) -> Result<(), SecurityException> + Send>,
+    >,
+    pub get_topic_security_config_fn:
+        Option<Box<dyn FnMut(&u32, &str) -> Result<TopicSecurityConfig, SecurityException> + Send>>,
+    pub get_datawriter_security_config_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &str,
+                    &PartitionQosPolicy,
+                    &DataTagQosPolicy,
+                ) -> Result<EndpointSecurityConfig, SecurityException>
+                + Send,
+        >,
+    >,
+    pub get_datareader_security_config_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &str,
+                    &PartitionQosPolicy,
+                    &DataTagQosPolicy,
+                ) -> Result<EndpointSecurityConfig, SecurityException>
+                + Send,
+        >,
+    >,
 }
 
 impl AccessControl for StubAccessControl {
@@ -372,36 +425,62 @@ impl AccessControl for StubAccessControl {
 
     fn check_create_datawriter(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _topic_name: &str,
-        _qos: &DataWriterQos,
-        _partition: &PartitionQosPolicy,
-        _data_tag: &DataTagQosPolicy,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        topic_name: &str,
+        qos: &DataWriterQos,
+        partition: &PartitionQosPolicy,
+        data_tag: &DataTagQosPolicy,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_create_datawriter_fn {
+            f(
+                permissions_handle,
+                domain_id,
+                topic_name,
+                qos,
+                partition,
+                data_tag,
+            )
+        } else {
+            Ok(())
+        }
     }
 
     fn check_create_datareader(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _topic_name: &str,
-        _qos: &DataReaderQos,
-        _partition: &PartitionQosPolicy,
-        _data_tag: &DataTagQosPolicy,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        topic_name: &str,
+        qos: &DataReaderQos,
+        partition: &PartitionQosPolicy,
+        data_tag: &DataTagQosPolicy,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_create_datareader_fn {
+            f(
+                permissions_handle,
+                domain_id,
+                topic_name,
+                qos,
+                partition,
+                data_tag,
+            )
+        } else {
+            Ok(())
+        }
     }
 
     fn check_create_topic(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _topic_name: &str,
-        _qos: &TopicQos,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        topic_name: &str,
+        qos: &TopicQos,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_create_topic_fn {
+            f(permissions_handle, domain_id, topic_name, qos)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_local_datawriter_register_instance(
@@ -550,30 +629,42 @@ impl AccessControl for StubAccessControl {
 
     fn get_topic_security_config(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _topic_name: &str,
+        permissions_handle: &Self::PermissionsHandle,
+        topic_name: &str,
     ) -> Result<TopicSecurityConfig, SecurityException> {
-        Ok(TopicSecurityConfig::default())
+        if let Some(ref mut f) = self.get_topic_security_config_fn {
+            f(permissions_handle, topic_name)
+        } else {
+            Ok(TopicSecurityConfig::default())
+        }
     }
 
     fn get_datawriter_security_config(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _topic_name: &str,
-        _partition: &PartitionQosPolicy,
-        _data_tag: &DataTagQosPolicy,
+        permissions_handle: &Self::PermissionsHandle,
+        topic_name: &str,
+        partition: &PartitionQosPolicy,
+        data_tag: &DataTagQosPolicy,
     ) -> Result<EndpointSecurityConfig, SecurityException> {
-        Ok(EndpointSecurityConfig::default())
+        if let Some(ref mut f) = self.get_datawriter_security_config_fn {
+            f(permissions_handle, topic_name, partition, data_tag)
+        } else {
+            Ok(EndpointSecurityConfig::default())
+        }
     }
 
     fn get_datareader_security_config(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _topic_name: &str,
-        _partition: &PartitionQosPolicy,
-        _data_tag: &DataTagQosPolicy,
+        permissions_handle: &Self::PermissionsHandle,
+        topic_name: &str,
+        partition: &PartitionQosPolicy,
+        data_tag: &DataTagQosPolicy,
     ) -> Result<EndpointSecurityConfig, SecurityException> {
-        Ok(EndpointSecurityConfig::default())
+        if let Some(ref mut f) = self.get_datareader_security_config_fn {
+            f(permissions_handle, topic_name, partition, data_tag)
+        } else {
+            Ok(EndpointSecurityConfig::default())
+        }
     }
 
     fn return_participant_security_config(

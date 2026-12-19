@@ -31,13 +31,21 @@ use crate::{
         types::{ReliabilityKind, TopicKind},
     },
     runtime::Spawner,
+    security::plugins::access_control::AccessControl,
     transport::types::{EntityId, Guid, USER_DEFINED_READER_NO_KEY, USER_DEFINED_READER_WITH_KEY},
 };
 
 impl DcpsDomainParticipant {
     #[allow(clippy::too_many_arguments)]
-    #[tracing::instrument(skip(self, dcps_listener, spawner, transport_participant))]
-    pub fn create_data_reader(
+    #[tracing::instrument(skip(
+        self,
+        dcps_listener,
+        spawner,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle
+    ))]
+    pub fn create_data_reader<Access: AccessControl>(
         &mut self,
         subscriber_handle: &InstanceHandle,
         topic_name: String,
@@ -48,6 +56,8 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<InstanceHandle> {
         let topic = if let Some(content_filtered_topic) = self
             .domain_participant
@@ -76,6 +86,7 @@ impl DcpsDomainParticipant {
             topic
         };
 
+        let actual_topic_name = topic.topic_name.clone();
         let topic_kind = self
             .domain_participant
             .type_register
@@ -102,6 +113,30 @@ impl DcpsDomainParticipant {
                 }
             }
         };
+
+        let security_config =
+            if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+                ac.check_create_datareader(
+                    perm_handle,
+                    self.domain_participant.domain_id,
+                    &actual_topic_name,
+                    &qos,
+                    &subscriber.subscriber_entity.qos.partition,
+                    &qos.data_tags,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                let endpoint_security_config = ac
+                    .get_datareader_security_config(
+                        perm_handle,
+                        &actual_topic_name,
+                        &subscriber.subscriber_entity.qos.partition,
+                        &qos.data_tags,
+                    )
+                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                Some(endpoint_security_config)
+            } else {
+                None
+            };
 
         let entity_kind = match topic_kind {
             TopicKind::NoKey => USER_DEFINED_READER_NO_KEY,
@@ -151,6 +186,7 @@ impl DcpsDomainParticipant {
             listener_sender,
             listener_mask,
             transport_reader,
+            security_config,
         );
 
         let data_reader_handle = data_reader.instance_handle;
