@@ -8,6 +8,7 @@ use crate::{
         status::{InconsistentTopicStatus, StatusKind},
         time::Time,
     },
+    security::plugins::access_control::AccessControl,
     xtypes::dynamic_type::DynamicType,
 };
 
@@ -34,16 +35,19 @@ impl DcpsDomainParticipant {
         Ok(status)
     }
 
-    #[tracing::instrument(skip(self))]
-    pub fn set_topic_qos(
+    #[tracing::instrument(skip(self, access_control_plugin, permissions_handle))]
+    pub fn set_topic_qos<Access: AccessControl>(
         &mut self,
         topic_name: String,
         topic_qos: QosKind<TopicQos>,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
     ) -> DdsResult<()> {
         let qos = match topic_qos {
             QosKind::Default => self.domain_participant.default_topic_qos.clone(),
             QosKind::Specific(q) => q,
         };
+        let domain_id = self.domain_participant.domain_id;
         let Some(topic) = self
             .domain_participant
             .locally_created_topic_list
@@ -65,6 +69,11 @@ impl DcpsDomainParticipant {
                 || topic.qos.ownership != qos.ownership)
         {
             return Err(DdsError::ImmutablePolicy);
+        }
+
+        if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+            ac.check_create_topic(perm_handle, domain_id, &topic_name, &qos)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
         }
 
         topic.qos = qos;

@@ -19,6 +19,7 @@ use crate::{
         time::Time,
     },
     rtps::{stateful_reader::RtpsStatefulReader, types::ChangeKind},
+    security::types::EndpointSecurityConfig,
 };
 use alloc::{sync::Arc, vec::Vec};
 use core::ops::{Deref, DerefMut};
@@ -36,6 +37,7 @@ pub struct UserDefinedDataReader {
     pub subscription_matched_status: SubscriptionMatchedStatus,
     pub incompatible_writer_list: Vec<InstanceHandle>,
     pub wait_for_historical_data_notification: Vec<OneshotSender<DdsResult<()>>>,
+    pub security_config: Option<EndpointSecurityConfig>,
 }
 
 impl Deref for UserDefinedDataReader {
@@ -59,6 +61,7 @@ impl UserDefinedDataReader {
         listener_sender: Option<MpscSender<ListenerMail>>,
         listener_mask: StatusMask,
         transport_reader: RtpsStatefulReader,
+        security_config: Option<EndpointSecurityConfig>,
     ) -> Self {
         Self {
             reader: DataReaderEntity::new(instance_handle, qos, topic_name, transport_reader),
@@ -71,6 +74,7 @@ impl UserDefinedDataReader {
             subscription_matched_status: SubscriptionMatchedStatus::const_default(),
             incompatible_writer_list: Vec::new(),
             wait_for_historical_data_notification: Vec::new(),
+            security_config,
         }
     }
 

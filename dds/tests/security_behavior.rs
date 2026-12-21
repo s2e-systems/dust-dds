@@ -4,10 +4,19 @@ mod security_stubs;
 use std::time::Instant;
 
 use dust_dds::{
-    builtin_topics::{DCPS_PARTICIPANTS_SECURE, ParticipantBuiltinTopicDataSecure},
+    builtin_topics::{
+        DCPS_PARTICIPANTS_SECURE, DCPS_PUBLICATION, DCPS_PUBLICATIONS_SECURE, DCPS_SUBSCRIPTION,
+        DCPS_SUBSCRIPTIONS_SECURE, ParticipantBuiltinTopicDataSecure, PublicationBuiltinTopicData,
+        PublicationBuiltinTopicDataSecure, SubscriptionBuiltinTopicData,
+        SubscriptionBuiltinTopicDataSecure,
+    },
     domain::domain_participant_factory::DomainParticipantFactory,
     infrastructure::{
-        error::DdsError, listener::NO_LISTENER, qos::QosKind, qos_policy::ReliabilityQosPolicyKind,
+        error::DdsError,
+        listener::NO_LISTENER,
+        qos::QosKind,
+        qos_policy::ReliabilityQosPolicyKind,
+        sample_info::{ANY_INSTANCE_STATE, ANY_SAMPLE_STATE, ANY_VIEW_STATE},
         status::NO_STATUS,
     },
     security::{
@@ -17,11 +26,13 @@ use dust_dds::{
             types::{DdsSecurityPlugins, SecurityException},
         },
         types::{
-            CryptoAlgorithmRequirements, DataHolder, IdentityToken,
+            CryptoAlgorithmRequirements, DataHolder, EndpointSecurityAlgorithmInfo,
+            EndpointSecurityConfig, EndpointSecurityProtectionInfo,
+            EndpointSecuritySymmetricCipherAlgorithmInfo, IdentityToken,
             ParticipantSecurityAlgorithmInfo, ParticipantSecurityConfig,
             ParticipantSecurityDigitalSignatureAlgorithmInfo,
             ParticipantSecurityKeyEstablishmentAlgorithmInfo,
-            ParticipantSecuritySymmetricCipherAlgorithmInfo, PermissionsToken,
+            ParticipantSecuritySymmetricCipherAlgorithmInfo, PermissionsToken, TopicSecurityConfig,
         },
     },
     topic_definition::topic_description::TopicDescription,
@@ -1813,4 +1824,365 @@ fn handshake_pending_retry_recovers_and_authenticates() {
     }
 
     assert!(attempts.load(Ordering::SeqCst) >= 2);
+}
+
+#[test]
+fn create_topic_when_check_create_topic_returns_error_should_fail() {
+    let access = StubAccessControl {
+        check_create_topic_fn: Some(Box::new(|_, _, _, _| Err(SecurityException::default()))),
+        ..Default::default()
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let security_plugins = DdsSecurityPlugins {
+        access_control_plugin: access,
+        authentication_plugin: StubAuthentication::default(),
+        cryptographic_plugin: (),
+    };
+
+    let participant = DomainParticipantFactory::get_instance()
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
+        .unwrap();
+
+    assert!(matches!(
+        participant.create_topic::<SecurityBehaviorTestMsg>(
+            "DeniedTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        ),
+        Err(DdsError::NotAllowedBySecurity)
+    ));
+}
+
+#[test]
+fn create_datawriter_when_check_create_datawriter_returns_error_should_fail() {
+    let access = StubAccessControl {
+        check_create_datawriter_fn: Some(Box::new(|_, _, _, _, _, _| {
+            Err(SecurityException::default())
+        })),
+        ..Default::default()
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let security_plugins = DdsSecurityPlugins {
+        access_control_plugin: access,
+        authentication_plugin: StubAuthentication::default(),
+        cryptographic_plugin: (),
+    };
+
+    let participant = DomainParticipantFactory::get_instance()
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
+        .unwrap();
+
+    let topic = participant
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "AllowedTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let publisher = participant
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    assert!(matches!(
+        publisher.create_datawriter::<SecurityBehaviorTestMsg>(
+            &topic,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        ),
+        Err(DdsError::NotAllowedBySecurity)
+    ));
+}
+
+#[test]
+fn create_datareader_when_check_create_datareader_returns_error_should_fail() {
+    let access = StubAccessControl {
+        check_create_datareader_fn: Some(Box::new(|_, _, _, _, _, _| {
+            Err(SecurityException::default())
+        })),
+        ..Default::default()
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let security_plugins = DdsSecurityPlugins {
+        access_control_plugin: access,
+        authentication_plugin: StubAuthentication::default(),
+        cryptographic_plugin: (),
+    };
+
+    let participant = DomainParticipantFactory::get_instance()
+        .participant_builder(domain_id)
+        .security(security_plugins)
+        .create()
+        .unwrap();
+
+    let topic = participant
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "AllowedTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let subscriber = participant
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+
+    assert!(matches!(
+        subscriber.create_datareader::<SecurityBehaviorTestMsg>(
+            &topic,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        ),
+        Err(DdsError::NotAllowedBySecurity)
+    ));
+}
+
+#[test]
+fn endpoint_discovery_routing_and_protection_info_follow_endpoint_security_config() {
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+
+    let protected_endpoint_config = EndpointSecurityConfig {
+        parent: TopicSecurityConfig {
+            is_read_protected: true,
+            is_write_protected: true,
+            is_discovery_protected: true,
+            is_liveliness_protected: false,
+        },
+        is_submessage_protected: true,
+        is_payload_protected: true,
+        is_key_protected: false,
+        plugin_endpoint_attributes: 0x05,
+        ac_endpoint_properties: vec![],
+        algorithm_info: EndpointSecurityAlgorithmInfo {
+            symmetric_cipher: EndpointSecuritySymmetricCipherAlgorithmInfo {
+                required_mask: 0x03,
+                supported_mask: 0x07,
+            },
+        },
+    };
+    let unprotected_endpoint_config = EndpointSecurityConfig {
+        parent: TopicSecurityConfig {
+            is_read_protected: false,
+            is_write_protected: false,
+            is_discovery_protected: false,
+            is_liveliness_protected: false,
+        },
+        is_submessage_protected: false,
+        is_payload_protected: false,
+        is_key_protected: false,
+        plugin_endpoint_attributes: 0,
+        ac_endpoint_properties: vec![],
+        algorithm_info: EndpointSecurityAlgorithmInfo::default(),
+    };
+
+    let make_security_plugins = || {
+        let prot_w = protected_endpoint_config.clone();
+        let unprot_w = unprotected_endpoint_config.clone();
+        let prot_r = protected_endpoint_config.clone();
+        let unprot_r = unprotected_endpoint_config.clone();
+
+        let access = StubAccessControl {
+            // Set participant is_discovery_protected = false to prove endpoint config drives routing.
+            get_participant_security_config_fn: Some(Box::new(|_| {
+                Ok(ParticipantSecurityConfig {
+                    allow_unauthenticated_participants: false,
+                    is_access_protected: true,
+                    is_discovery_protected: false,
+                    ..Default::default()
+                })
+            })),
+            get_datawriter_security_config_fn: Some(Box::new(move |_, topic_name, _, _| {
+                if topic_name == "SecureDiscoveryTopic" {
+                    Ok(prot_w.clone())
+                } else {
+                    Ok(unprot_w.clone())
+                }
+            })),
+            get_datareader_security_config_fn: Some(Box::new(move |_, topic_name, _, _| {
+                if topic_name == "SecureDiscoveryTopic" {
+                    Ok(prot_r.clone())
+                } else {
+                    Ok(unprot_r.clone())
+                }
+            })),
+            ..Default::default()
+        };
+
+        DdsSecurityPlugins {
+            access_control_plugin: access,
+            authentication_plugin: StubAuthentication::default(),
+            cryptographic_plugin: (),
+        }
+    };
+
+    let factory = DomainParticipantFactory::get_instance();
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(make_security_plugins())
+        .create()
+        .unwrap();
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(make_security_plugins())
+        .create()
+        .unwrap();
+
+    let secure_topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "SecureDiscoveryTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let plain_topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "PlainDiscoveryTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let publisher1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _secure_writer = publisher1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &secure_topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _plain_writer = publisher1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &plain_topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let subscriber1 = participant1
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _secure_reader = subscriber1
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &secure_topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let _plain_reader = subscriber1
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &plain_topic1,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let builtin_sub2 = participant2.get_builtin_subscriber();
+    let pub_reader = builtin_sub2
+        .lookup_datareader::<PublicationBuiltinTopicData>(DCPS_PUBLICATION)
+        .unwrap()
+        .unwrap();
+    let pub_secure_reader = builtin_sub2
+        .lookup_datareader::<PublicationBuiltinTopicDataSecure>(DCPS_PUBLICATIONS_SECURE)
+        .unwrap()
+        .unwrap();
+    let sub_reader = builtin_sub2
+        .lookup_datareader::<SubscriptionBuiltinTopicData>(DCPS_SUBSCRIPTION)
+        .unwrap()
+        .unwrap();
+    let sub_secure_reader = builtin_sub2
+        .lookup_datareader::<SubscriptionBuiltinTopicDataSecure>(DCPS_SUBSCRIPTIONS_SECURE)
+        .unwrap()
+        .unwrap();
+
+    let expected_protection_info = EndpointSecurityProtectionInfo::from(&protected_endpoint_config);
+    let expected_cipher = EndpointSecuritySymmetricCipherAlgorithmInfo {
+        required_mask: 0x03,
+        supported_mask: 0,
+    };
+
+    let start = Instant::now();
+    loop {
+        let plain_pubs = pub_reader
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        let secure_pubs = pub_secure_reader
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        let plain_subs = sub_reader
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+        let secure_subs = sub_secure_reader
+            .read(10, ANY_SAMPLE_STATE, ANY_VIEW_STATE, ANY_INSTANCE_STATE)
+            .unwrap_or_default();
+
+        let has_plain_pub = plain_pubs.iter().any(|s| {
+            s.data
+                .as_ref()
+                .is_some_and(|d| d.topic_name() == "PlainDiscoveryTopic")
+        });
+        let has_secure_pub = secure_pubs.iter().any(|s| {
+            s.data.as_ref().is_some_and(|d| {
+                let base = d.base_type();
+                base.topic_name() == "SecureDiscoveryTopic"
+                    && *base.protection_info() == expected_protection_info
+                    && *base.symmetric_cipher() == expected_cipher
+            })
+        });
+        let has_plain_sub = plain_subs.iter().any(|s| {
+            s.data
+                .as_ref()
+                .is_some_and(|d| d.topic_name() == "PlainDiscoveryTopic")
+        });
+        let has_secure_sub = secure_subs.iter().any(|s| {
+            s.data.as_ref().is_some_and(|d| {
+                let base = d.base_type();
+                base.topic_name() == "SecureDiscoveryTopic"
+                    && *base.protection_info() == expected_protection_info
+                    && *base.symmetric_cipher() == expected_cipher
+            })
+        });
+
+        let leaked_secure_pub_to_plain = plain_pubs.iter().any(|s| {
+            s.data
+                .as_ref()
+                .is_some_and(|d| d.topic_name() == "SecureDiscoveryTopic")
+        });
+        let leaked_secure_sub_to_plain = plain_subs.iter().any(|s| {
+            s.data
+                .as_ref()
+                .is_some_and(|d| d.topic_name() == "SecureDiscoveryTopic")
+        });
+        assert!(!leaked_secure_pub_to_plain);
+        assert!(!leaked_secure_sub_to_plain);
+
+        if has_plain_pub && has_secure_pub && has_plain_sub && has_secure_sub {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Endpoint discovery routing test timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

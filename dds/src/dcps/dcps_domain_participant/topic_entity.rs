@@ -19,6 +19,7 @@ use crate::{
         status_mask::StatusMask,
     },
     infrastructure::{instance::InstanceHandle, qos::TopicQos, status::InconsistentTopicStatus},
+    security::types::TopicSecurityConfig,
     xtypes::{dynamic_type::DynamicType, type_object::TypeInformation, type_support::Type},
 };
 use alloc::{string::String, sync::Arc, vec::Vec};
@@ -57,6 +58,8 @@ pub struct TopicEntity {
     pub listener_sender: Option<MpscSender<ListenerMail>>,
     pub listener_mask: StatusMask,
     pub type_information: TypeInformation,
+    #[allow(dead_code)]
+    pub security_config: Option<TopicSecurityConfig>,
 }
 
 impl TopicEntity {
@@ -70,6 +73,7 @@ impl TopicEntity {
         listener_sender: Option<MpscSender<ListenerMail>>,
         listener_mask: StatusMask,
         type_information: TypeInformation,
+        security_config: Option<TopicSecurityConfig>,
     ) -> Self {
         Self {
             qos,
@@ -82,6 +86,7 @@ impl TopicEntity {
             listener_sender,
             listener_mask,
             type_information,
+            security_config,
         }
     }
 }

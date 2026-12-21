@@ -863,6 +863,7 @@ impl DomainParticipantEntity {
                 None,
                 StatusMask::default(),
                 type_information,
+                None,
             );
             topic.enabled = true;
 
