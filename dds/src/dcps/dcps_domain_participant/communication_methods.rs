@@ -758,6 +758,7 @@ impl DcpsDomainParticipant {
     pub fn process_builtin_cache_changes<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
     >(
         &mut self,
         reception_timestamp: Time,
@@ -768,6 +769,10 @@ impl DcpsDomainParticipant {
         mut access_control_plugin: Option<&mut Access>,
         local_permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) {
         // 1. SPDP Participant Reader
         let changes = &mut self
@@ -805,6 +810,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin.as_deref_mut(),
                             remote_handles,
+                            crypto_plugin.as_deref_mut(),
+                            crypto_handles,
                         )
                     {
                         self.domain_participant
@@ -827,10 +834,14 @@ impl DcpsDomainParticipant {
                 if !self.is_remote_participant_authenticated_by_handle(&instance_handle)
                     && self.remove_discovered_participant(&instance_handle, reception_timestamp)
                 {
+                    let prefix = Guid::from(<[u8; 16]>::from(instance_handle)).prefix();
                     crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
                         remote_handles,
-                        Guid::from(<[u8; 16]>::from(instance_handle)).prefix(),
+                        prefix,
                     );
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
+                    }
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_participant_reader
@@ -878,6 +889,8 @@ impl DcpsDomainParticipant {
                         local_identity_handle,
                         access_control_plugin.as_deref_mut(),
                         remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
                     ) {
                         if let Some(secure_reader) = &mut self
                             .domain_participant
@@ -901,10 +914,14 @@ impl DcpsDomainParticipant {
                 let instance_handle =
                     InstanceHandle::new(cache_change.instance_handle.unwrap_or_default());
                 if self.remove_discovered_participant(&instance_handle, reception_timestamp) {
+                    let prefix = Guid::from(<[u8; 16]>::from(instance_handle)).prefix();
                     crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
                         remote_handles,
-                        Guid::from(<[u8; 16]>::from(instance_handle)).prefix(),
+                        prefix,
                     );
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
+                    }
                     if let Some(secure_reader) = &mut self
                         .domain_participant
                         .builtin_subscriber
@@ -1003,6 +1020,18 @@ impl DcpsDomainParticipant {
                 access_control_plugin.as_deref_mut(),
                 remote_handles,
             ) {
+                if cache_change.kind != ChangeKind::Alive
+                    && cache_change.kind != ChangeKind::AliveFiltered
+                {
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        Self::unregister_matched_user_datawriter_crypto(
+                            None,
+                            Guid::from(<[u8; 16]>::from(instance_handle)),
+                            crypto,
+                            crypto_handles,
+                        );
+                    }
+                }
                 self.domain_participant
                     .builtin_subscriber
                     .dcps_publication_reader
@@ -1031,6 +1060,18 @@ impl DcpsDomainParticipant {
                 access_control_plugin.as_deref_mut(),
                 remote_handles,
             ) {
+                if cache_change.kind != ChangeKind::Alive
+                    && cache_change.kind != ChangeKind::AliveFiltered
+                {
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        Self::unregister_matched_user_datawriter_crypto(
+                            None,
+                            Guid::from(<[u8; 16]>::from(instance_handle)),
+                            crypto,
+                            crypto_handles,
+                        );
+                    }
+                }
                 if let Some(dr) = &mut self
                     .domain_participant
                     .builtin_subscriber
@@ -1050,9 +1091,12 @@ impl DcpsDomainParticipant {
         }
         self.process_discovered_writers(
             reception_timestamp,
+            transport_participant,
             access_control_plugin.as_deref_mut(),
             local_permissions_handle,
             remote_handles,
+            crypto_plugin.as_deref_mut(),
+            crypto_handles,
         );
 
         // 4. SEDP Subscriptions Reader & Subscriptions Secure Reader
@@ -1070,6 +1114,18 @@ impl DcpsDomainParticipant {
                 access_control_plugin.as_deref_mut(),
                 remote_handles,
             ) {
+                if cache_change.kind != ChangeKind::Alive
+                    && cache_change.kind != ChangeKind::AliveFiltered
+                {
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        Self::unregister_matched_user_datareader_crypto(
+                            None,
+                            Guid::from(<[u8; 16]>::from(instance_handle)),
+                            crypto,
+                            crypto_handles,
+                        );
+                    }
+                }
                 self.domain_participant
                     .builtin_subscriber
                     .dcps_subscription_reader
@@ -1098,6 +1154,18 @@ impl DcpsDomainParticipant {
                 access_control_plugin.as_deref_mut(),
                 remote_handles,
             ) {
+                if cache_change.kind != ChangeKind::Alive
+                    && cache_change.kind != ChangeKind::AliveFiltered
+                {
+                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                        Self::unregister_matched_user_datareader_crypto(
+                            None,
+                            Guid::from(<[u8; 16]>::from(instance_handle)),
+                            crypto,
+                            crypto_handles,
+                        );
+                    }
+                }
                 if let Some(dr) = &mut self
                     .domain_participant
                     .builtin_subscriber
@@ -1117,9 +1185,12 @@ impl DcpsDomainParticipant {
         }
         self.process_discovered_readers(
             reception_timestamp,
+            transport_participant,
             access_control_plugin.as_deref_mut(),
             local_permissions_handle,
             remote_handles,
+            crypto_plugin.as_deref_mut(),
+            crypto_handles,
         );
 
         // 5. TypeLookup Request Reader (non-secure and secure)
@@ -1207,15 +1278,21 @@ impl DcpsDomainParticipant {
         if type_lookup_reply_received {
             self.process_discovered_readers(
                 reception_timestamp,
+                transport_participant,
                 access_control_plugin.as_deref_mut(),
                 local_permissions_handle,
                 remote_handles,
+                crypto_plugin.as_deref_mut(),
+                crypto_handles,
             );
             self.process_discovered_writers(
                 reception_timestamp,
+                transport_participant,
                 access_control_plugin.as_deref_mut(),
                 local_permissions_handle,
                 remote_handles,
+                crypto_plugin.as_deref_mut(),
+                crypto_handles,
             );
         }
 
@@ -1328,6 +1405,8 @@ impl DcpsDomainParticipant {
                     local_identity_handle,
                     access_control_plugin.as_deref_mut(),
                     remote_handles,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
                 );
             }
         }
@@ -1347,11 +1426,12 @@ impl DcpsDomainParticipant {
             {
                 matched_participant.last_communication_timestamp = reception_timestamp;
             }
-            if deserialize_top_level_type(
+            if let Some(msg) = deserialize_top_level_type(
                 ParticipantGenericMessage::TYPE,
                 cache_change.data_value.as_ref(),
             )
-            .is_ok()
+            .ok()
+            .and_then(|mut d| ParticipantGenericMessage::create_sample(&mut d))
             {
                 if let Some(dr) = &mut self
                     .domain_participant
@@ -1367,6 +1447,9 @@ impl DcpsDomainParticipant {
                         reception_timestamp,
                     )
                     .ok();
+                }
+                if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                    self.handle_volatile_security_message(msg, crypto, crypto_handles);
                 }
             }
         }

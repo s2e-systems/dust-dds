@@ -137,121 +137,151 @@ impl DcpsParticipantFactory {
 
         let candidate_participant_guid = transport_participant.guid();
 
-        let (guid, security_info, mut security, local_identity_handle, local_permissions_handle) =
-            if let Some(mut security) = security {
-                let ValidateLocalIdentityOut {
-                    local_identity_handle,
-                    adjusted_participant_guid,
-                } = match security.authentication_plugin.validate_local_identity(
+        let (
+            guid,
+            security_info,
+            mut security,
+            local_identity_handle,
+            local_permissions_handle,
+            mut crypto_handles,
+        ) = if let Some(mut security) = security {
+            let ValidateLocalIdentityOut {
+                local_identity_handle,
+                adjusted_participant_guid,
+            } = match security.authentication_plugin.validate_local_identity(
+                domain_id,
+                &domain_participant_qos,
+                candidate_participant_guid,
+            ) {
+                crate::security::plugins::authentication::ValidationResult::ValidationOk(out) => {
+                    out
+                }
+                _ => return Err(DdsError::NotAllowedBySecurity),
+            };
+
+            let permissions_handle = security
+                .access_control_plugin
+                .validate_local_permissions(
+                    &mut security.authentication_plugin,
+                    &local_identity_handle,
                     domain_id,
                     &domain_participant_qos,
-                    candidate_participant_guid,
-                ) {
-                    crate::security::plugins::authentication::ValidationResult::ValidationOk(
-                        out,
-                    ) => out,
-                    _ => return Err(DdsError::NotAllowedBySecurity),
-                };
-
-                let permissions_handle = security
-                    .access_control_plugin
-                    .validate_local_permissions(
-                        &mut security.authentication_plugin,
-                        &local_identity_handle,
-                        domain_id,
-                        &domain_participant_qos,
-                    )
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                security
-                    .access_control_plugin
-                    .check_create_participant(
-                        &permissions_handle,
-                        domain_id,
-                        &domain_participant_qos,
-                    )
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let identity_token = security
-                    .authentication_plugin
-                    .get_identity_token(&local_identity_handle)
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let identity_status_token = security
-                    .authentication_plugin
-                    .get_identity_status_token(&local_identity_handle)
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let permissions_token = security
-                    .access_control_plugin
-                    .get_permissions_token(&permissions_handle)
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let permissions_credential_token = security
-                    .access_control_plugin
-                    .get_permissions_credential_token(&permissions_handle)
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                security
-                    .authentication_plugin
-                    .set_permissions_credential_and_token(
-                        &local_identity_handle,
-                        permissions_credential_token,
-                    )
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let participant_security_config = security
-                    .access_control_plugin
-                    .get_participant_security_config(&permissions_handle)
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let auth_algorithm_info = security
-                    .authentication_plugin
-                    .set_participant_security_config(
-                        &local_identity_handle,
-                        &participant_security_config,
-                    )
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let RegisterLocalParticipantOut {
-                    participant_crypto_handle: _,
-                    adjusted_algorithm_info: crypto_algorithm_info,
-                } = security
-                    .cryptographic_plugin
-                    .register_local_participant(
-                        &mut security.authentication_plugin,
-                        &mut security.access_control_plugin,
-                        &local_identity_handle,
-                        &permissions_handle,
-                        domain_participant_qos.property.value.iter(),
-                        &participant_security_config,
-                    )
-                    .map_err(|_| DdsError::NotAllowedBySecurity)?;
-
-                let algorithm_info = crate::security::types::ParticipantSecurityAlgorithmInfo {
-                    digital_signature: auth_algorithm_info.digital_signature,
-                    key_establishment: auth_algorithm_info.key_establishment,
-                    symmetric_cipher: crypto_algorithm_info.symmetric_cipher,
-                };
-
-                (
-                    adjusted_participant_guid,
-                    Some(DcpsParticipantSecurityInfo {
-                        identity_token,
-                        identity_status_token,
-                        permissions_token,
-                        participant_security_config,
-                        algorithm_info,
-                        pending_auth_requests: Vec::new(),
-                        next_auth_message_seq: 1,
-                    }),
-                    Some(security),
-                    Some(local_identity_handle),
-                    Some(permissions_handle),
                 )
-            } else {
-                (candidate_participant_guid, None, None, None, None)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            security
+                .access_control_plugin
+                .check_create_participant(&permissions_handle, domain_id, &domain_participant_qos)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let identity_token = security
+                .authentication_plugin
+                .get_identity_token(&local_identity_handle)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let identity_status_token = security
+                .authentication_plugin
+                .get_identity_status_token(&local_identity_handle)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let permissions_token = security
+                .access_control_plugin
+                .get_permissions_token(&permissions_handle)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let permissions_credential_token = security
+                .access_control_plugin
+                .get_permissions_credential_token(&permissions_handle)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            security
+                .authentication_plugin
+                .set_permissions_credential_and_token(
+                    &local_identity_handle,
+                    permissions_credential_token,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let participant_security_config = security
+                .access_control_plugin
+                .get_participant_security_config(&permissions_handle)
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let auth_algorithm_info = security
+                .authentication_plugin
+                .set_participant_security_config(
+                    &local_identity_handle,
+                    &participant_security_config,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let participant_crypto_properties =
+                crate::dcps::dcps_domain_participant::crypto_methods::collect_crypto_properties(
+                    &domain_participant_qos.property.value,
+                    &participant_security_config.ac_endpoint_properties,
+                );
+            let RegisterLocalParticipantOut {
+                participant_crypto_handle,
+                adjusted_algorithm_info: crypto_algorithm_info,
+            } = security
+                .cryptographic_plugin
+                .register_local_participant(
+                    &mut security.authentication_plugin,
+                    &mut security.access_control_plugin,
+                    &local_identity_handle,
+                    &permissions_handle,
+                    participant_crypto_properties.iter(),
+                    &participant_security_config,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let mut crypto_handles =
+                crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles {
+                    local_participant: Some(participant_crypto_handle),
+                    ..Default::default()
+                };
+            crate::dcps::dcps_domain_participant::crypto_methods::register_local_builtin_secure_endpoints(
+                    &mut security.cryptographic_plugin,
+                    &mut crypto_handles,
+                    adjusted_participant_guid.prefix(),
+                    &participant_security_config,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+
+            let algorithm_info = crate::security::types::ParticipantSecurityAlgorithmInfo {
+                digital_signature: auth_algorithm_info.digital_signature,
+                key_establishment: auth_algorithm_info.key_establishment,
+                symmetric_cipher: crypto_algorithm_info.symmetric_cipher,
             };
+
+            (
+                adjusted_participant_guid,
+                Some(DcpsParticipantSecurityInfo {
+                    identity_token,
+                    identity_status_token,
+                    permissions_token,
+                    participant_security_config,
+                    algorithm_info,
+                    pending_auth_requests: Vec::new(),
+                    next_auth_message_seq: 1,
+                    pending_volatile_crypto_messages: Vec::new(),
+                    next_volatile_message_seq: 1,
+                }),
+                Some(security),
+                Some(local_identity_handle),
+                Some(permissions_handle),
+                crypto_handles,
+            )
+        } else {
+            (
+                candidate_participant_guid,
+                None,
+                None,
+                None,
+                None,
+                crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles::default(),
+            )
+        };
 
         let guid_prefix = guid.prefix();
 
@@ -541,14 +571,23 @@ impl DcpsParticipantFactory {
                         let now = clock_clone.now();
                         let is_delete =
                             matches!(user_mail, DomainParticipantMail::DeleteParticipant);
+                        let (access_control_plugin, crypto_plugin) = match security.as_mut() {
+                            Some(s) => (
+                                Some(&mut s.access_control_plugin),
+                                Some(&mut s.cryptographic_plugin),
+                            ),
+                            None => (None, None),
+                        };
                         let reply = dcps_participant.handle(
                             user_mail,
                             now,
                             &spawner_clone,
                             &mut transport_participant,
-                            security.as_mut().map(|s| &mut s.access_control_plugin),
+                            access_control_plugin,
                             local_permissions_handle.as_ref(),
                             &remote_auth_handles,
+                            crypto_plugin,
+                            &mut crypto_handles,
                         );
                         let should_terminate = is_delete && matches!(&reply, DcpsReply::Ok(Ok(())));
                         reply_sender.send(reply);
@@ -558,13 +597,15 @@ impl DcpsParticipantFactory {
                     }
                     Either3::B(_) => {
                         let now = clock_clone.now();
-                        let (auth_plugin, access_control_plugin) = match security.as_mut() {
-                            Some(s) => (
-                                Some(&mut s.authentication_plugin),
-                                Some(&mut s.access_control_plugin),
-                            ),
-                            None => (None, None),
-                        };
+                        let (auth_plugin, access_control_plugin, crypto_plugin) =
+                            match security.as_mut() {
+                                Some(s) => (
+                                    Some(&mut s.authentication_plugin),
+                                    Some(&mut s.access_control_plugin),
+                                    Some(&mut s.cryptographic_plugin),
+                                ),
+                                None => (None, None, None),
+                            };
                         dcps_participant.handle_timed_event(
                             event,
                             now,
@@ -575,17 +616,21 @@ impl DcpsParticipantFactory {
                             local_identity_handle.as_ref(),
                             access_control_plugin,
                             &mut remote_auth_handles,
+                            crypto_plugin,
+                            &mut crypto_handles,
                         );
                     }
                     Either3::C(data) => {
                         let now = clock_clone.now();
-                        let (auth_plugin, access_control_plugin) = match security.as_mut() {
-                            Some(s) => (
-                                Some(&mut s.authentication_plugin),
-                                Some(&mut s.access_control_plugin),
-                            ),
-                            None => (None, None),
-                        };
+                        let (auth_plugin, access_control_plugin, crypto_plugin) =
+                            match security.as_mut() {
+                                Some(s) => (
+                                    Some(&mut s.authentication_plugin),
+                                    Some(&mut s.access_control_plugin),
+                                    Some(&mut s.cryptographic_plugin),
+                                ),
+                                None => (None, None, None),
+                            };
                         dcps_participant.handle_data(data, now);
                         dcps_participant.process_builtin_cache_changes(
                             now,
@@ -596,6 +641,8 @@ impl DcpsParticipantFactory {
                             access_control_plugin,
                             local_permissions_handle.as_ref(),
                             &mut remote_auth_handles,
+                            crypto_plugin,
+                            &mut crypto_handles,
                         );
                         dcps_participant.notify_find_topic_senders(now);
                         dcps_participant.process_user_defined_received_cache_changes(
@@ -608,6 +655,12 @@ impl DcpsParticipantFactory {
                         dcps_participant.write_messages(now, &mut transport_participant);
                     }
                 }
+            }
+            if let Some(s) = security.as_mut() {
+                crate::dcps::dcps_domain_participant::crypto_methods::unregister_all_crypto_handles(
+                    &mut s.cryptographic_plugin,
+                    &mut crypto_handles,
+                );
             }
         });
 

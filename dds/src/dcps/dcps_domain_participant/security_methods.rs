@@ -7,8 +7,11 @@ use crate::{
     },
     dcps::{
         builtin_topics::{MessageIdentity, ParticipantGenericMessage},
-        dcps_domain_participant::participant_entity::{
-            DcpsDomainParticipant, DiscoveredParticipantInfo, RemoteAuthPhase,
+        dcps_domain_participant::{
+            crypto_methods::CryptoHandles,
+            participant_entity::{
+                DcpsDomainParticipant, DiscoveredParticipantInfo, RemoteAuthPhase,
+            },
         },
     },
     infrastructure::{
@@ -26,6 +29,7 @@ use crate::{
         plugins::{
             access_control::AccessControl,
             authentication::{Authentication, ValidationResult},
+            cryptographic::Cryptographic,
         },
         types::{
             AuthRequestMessageToken, AuthenticatedPeerCredentialToken, DataHolder,
@@ -358,7 +362,20 @@ impl DcpsDomainParticipant {
             .find(|p| p.guid_prefix == prefix)
     }
 
-    fn complete_remote_authentication(&mut self, remote_guid: Guid) {
+    #[allow(clippy::too_many_arguments)]
+    fn complete_remote_authentication<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
+        &mut self,
+        remote_guid: Guid,
+        now: Time,
+        transport_participant: &mut impl RtpsParticipant,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
+    ) {
         let spdp_data = if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
             p.is_authenticated = true;
             p.auth.phase = RemoteAuthPhase::Authenticated;
@@ -370,14 +387,39 @@ impl DcpsDomainParticipant {
         if let Some(data) = spdp_data {
             self.match_regular_builtin_endpoints(&data);
             self.add_matched_security_builtin_endpoints(&data, true);
+            if let Some(crypto) = crypto_plugin {
+                if !self.register_matched_remote_participant_crypto(
+                    remote_guid,
+                    &data,
+                    now,
+                    transport_participant,
+                    remote_handles,
+                    crypto,
+                    crypto_handles,
+                ) {
+                    self.reject_remote_participant_access(
+                        remote_guid,
+                        now,
+                        remote_handles,
+                        Some(crypto),
+                        crypto_handles,
+                    );
+                }
+            }
         }
     }
 
-    fn fail_remote_authentication<Auth: Authentication, Access: AccessControl>(
+    fn fail_remote_authentication<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         now: Time,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let allow_unauth = self.security_info.as_ref().is_some_and(|s| {
             s.participant_security_config
@@ -396,32 +438,55 @@ impl DcpsDomainParticipant {
             }
         } else {
             remove_remote_handles(remote_handles, remote_guid.prefix());
+            if let Some(crypto) = crypto_plugin {
+                self.unregister_remote_participant_crypto(
+                    remote_guid.prefix(),
+                    crypto,
+                    crypto_handles,
+                );
+            }
             self.remove_discovered_participant(&InstanceHandle::new(remote_guid.into()), now);
         }
     }
 
-    pub(crate) fn reject_remote_participant_access<Auth: Authentication, Access: AccessControl>(
+    pub(crate) fn reject_remote_participant_access<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         now: Time,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let handle = InstanceHandle::new(remote_guid.into());
         remove_remote_handles(remote_handles, remote_guid.prefix());
+        if let Some(crypto) = crypto_plugin {
+            self.unregister_remote_participant_crypto(remote_guid.prefix(), crypto, crypto_handles);
+        }
         self.domain_participant.ignored_participants.insert(handle);
         self.remove_discovered_participant(&handle, now);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn authorize_remote_participant<Auth: Authentication, Access: AccessControl>(
+    fn authorize_remote_participant<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         now: Time,
+        transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         peer_credential_token: Option<AuthenticatedPeerCredentialToken>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let is_access_protected = self
             .security_info
@@ -446,7 +511,13 @@ impl DcpsDomainParticipant {
             match peer_credential_token {
                 None => {
                     if is_access_protected {
-                        self.reject_remote_participant_access(remote_guid, now, remote_handles);
+                        self.reject_remote_participant_access(
+                            remote_guid,
+                            now,
+                            remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
+                        );
                         return;
                     }
                 }
@@ -462,10 +533,19 @@ impl DcpsDomainParticipant {
                                     remote_guid,
                                     now,
                                     remote_handles,
+                                    crypto_plugin,
+                                    crypto_handles,
                                 );
                                 return;
                             }
-                            self.complete_remote_authentication(remote_guid);
+                            self.complete_remote_authentication(
+                                remote_guid,
+                                now,
+                                transport_participant,
+                                remote_handles,
+                                crypto_plugin,
+                                crypto_handles,
+                            );
                             return;
                         };
                         access_control.validate_remote_permissions(
@@ -492,6 +572,8 @@ impl DcpsDomainParticipant {
                                     remote_guid,
                                     now,
                                     remote_handles,
+                                    crypto_plugin,
+                                    crypto_handles,
                                 );
                                 return;
                             }
@@ -504,6 +586,8 @@ impl DcpsDomainParticipant {
                                     remote_guid,
                                     now,
                                     remote_handles,
+                                    crypto_plugin,
+                                    crypto_handles,
                                 );
                                 return;
                             }
@@ -513,15 +597,24 @@ impl DcpsDomainParticipant {
             }
         }
 
-        self.complete_remote_authentication(remote_guid);
+        self.complete_remote_authentication(
+            remote_guid,
+            now,
+            transport_participant,
+            remote_handles,
+            crypto_plugin,
+            crypto_handles,
+        );
     }
 
     /// Re-checks `check_remote_participant` on a QoS update for an already-authenticated
     /// remote participant (Section 9.4.2.9.9). Returns `false` if access is denied and
     /// the participant was removed/ignored.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_remote_participant_qos_update<
         Auth: Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         remote_guid: Guid,
@@ -529,6 +622,8 @@ impl DcpsDomainParticipant {
         now: Time,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> bool {
         let is_access_protected = self
             .security_info
@@ -554,7 +649,13 @@ impl DcpsDomainParticipant {
                     .is_ok()
             });
         if !is_allowed {
-            self.reject_remote_participant_access(remote_guid, now, remote_handles);
+            self.reject_remote_participant_access(
+                remote_guid,
+                now,
+                remote_handles,
+                crypto_plugin,
+                crypto_handles,
+            );
             return false;
         }
         true
@@ -606,7 +707,11 @@ impl DcpsDomainParticipant {
     /// Calls `validate_remote_identity` synchronously and advances the
     /// discovered participant's inline auth state.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn run_validate_remote_identity<Auth: Authentication, Access: AccessControl>(
+    pub(crate) fn run_validate_remote_identity<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         now: Time,
@@ -615,6 +720,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let (remote_identity_token, remote_auth_request_token) = {
             let Some(p) = self.find_discovered_mut(remote_guid.prefix()) else {
@@ -649,11 +756,14 @@ impl DcpsDomainParticipant {
                 self.authorize_remote_participant(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     Some(AuthenticatedPeerCredentialToken::default()),
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingHandshakeRequest(out) => {
@@ -678,6 +788,8 @@ impl DcpsDomainParticipant {
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingHandshakeMessage(out) => {
@@ -706,11 +818,14 @@ impl DcpsDomainParticipant {
                 self.authorize_remote_participant(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     Some(AuthenticatedPeerCredentialToken::default()),
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingRetry => {
@@ -720,13 +835,23 @@ impl DcpsDomainParticipant {
                 }
             }
             ValidationResult::ValidationFailed(_) => {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
+                self.fail_remote_authentication(
+                    remote_guid,
+                    now,
+                    remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_begin_handshake_request<Auth: Authentication, Access: AccessControl>(
+    fn run_begin_handshake_request<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         now: Time,
@@ -735,6 +860,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let serialized_local_participant_data = self.serialized_local_participant_data();
         let outcome = {
@@ -792,10 +919,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationOk(out) => {
@@ -804,10 +934,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingRetry => {
@@ -818,13 +951,23 @@ impl DcpsDomainParticipant {
             }
             ValidationResult::ValidationPendingHandshakeRequest(_)
             | ValidationResult::ValidationFailed(_) => {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
+                self.fail_remote_authentication(
+                    remote_guid,
+                    now,
+                    remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_begin_handshake_reply<Auth: Authentication, Access: AccessControl>(
+    fn run_begin_handshake_reply<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         remote_guid: Guid,
         token: HandshakeMessageToken,
@@ -835,6 +978,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let serialized_local_participant_data = self.serialized_local_participant_data();
         let outcome = {
@@ -893,10 +1038,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationOk(out) => {
@@ -905,10 +1053,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingRetry => {
@@ -922,13 +1073,19 @@ impl DcpsDomainParticipant {
             }
             ValidationResult::ValidationPendingHandshakeRequest(_)
             | ValidationResult::ValidationFailed(_) => {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
+                self.fail_remote_authentication(
+                    remote_guid,
+                    now,
+                    remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_process_handshake<Auth: Authentication, Access: AccessControl>(
+    fn run_process_handshake<Auth: Authentication, Access: AccessControl, Crypto: Cryptographic>(
         &mut self,
         remote_guid: Guid,
         token: HandshakeMessageToken,
@@ -939,6 +1096,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let outcome = {
             let Some(handshake_handle) = remote_handles
@@ -987,10 +1146,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationOk(_)
@@ -1002,10 +1164,13 @@ impl DcpsDomainParticipant {
                 self.finalize_handshake(
                     remote_guid,
                     now,
+                    transport_participant,
                     auth_plugin,
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             ValidationResult::ValidationPendingRetry => {
@@ -1020,20 +1185,29 @@ impl DcpsDomainParticipant {
             ValidationResult::ValidationPendingHandshakeMessage(None)
             | ValidationResult::ValidationPendingHandshakeRequest(_)
             | ValidationResult::ValidationFailed(_) => {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
+                self.fail_remote_authentication(
+                    remote_guid,
+                    now,
+                    remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finalize_handshake<Auth: Authentication, Access: AccessControl>(
+    fn finalize_handshake<Auth: Authentication, Access: AccessControl, Crypto: Cryptographic>(
         &mut self,
         remote_guid: Guid,
         now: Time,
+        transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
         local_identity_handle: &Auth::IdentityHandle,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let (shared_secret_result, peer_credential_result) = {
             let Some(handshake_handle) = remote_handles
@@ -1041,7 +1215,13 @@ impl DcpsDomainParticipant {
                 .find(|r| r.guid_prefix == remote_guid.prefix())
                 .and_then(|r| r.handshake_handle.as_ref())
             else {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
+                self.fail_remote_authentication(
+                    remote_guid,
+                    now,
+                    remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
+                );
                 return;
             };
             let secret = auth_plugin.get_shared_secret(handshake_handle);
@@ -1054,7 +1234,13 @@ impl DcpsDomainParticipant {
         };
 
         let Ok(shared_secret) = shared_secret_result else {
-            self.fail_remote_authentication(remote_guid, now, remote_handles);
+            self.fail_remote_authentication(
+                remote_guid,
+                now,
+                remote_handles,
+                crypto_plugin,
+                crypto_handles,
+            );
             return;
         };
         remote_handles_mut(remote_handles, remote_guid.prefix()).shared_secret_handle =
@@ -1073,11 +1259,14 @@ impl DcpsDomainParticipant {
         self.authorize_remote_participant(
             remote_guid,
             now,
+            transport_participant,
             auth_plugin,
             local_identity_handle,
             access_control_plugin,
             peer_credential,
             remote_handles,
+            crypto_plugin,
+            crypto_handles,
         );
     }
 
@@ -1085,7 +1274,11 @@ impl DcpsDomainParticipant {
     /// the participant-owned authentication plugin and handles, discarding
     /// unexpected messages.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn handle_stateless_security_message<Auth: Authentication, Access: AccessControl>(
+    pub(crate) fn handle_stateless_security_message<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         msg: &ParticipantGenericMessage,
         now: Time,
@@ -1094,6 +1287,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let (Some(auth_plugin), Some(local_identity_handle)) = (auth_plugin, local_identity_handle)
         else {
@@ -1147,6 +1342,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin,
                             remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
                         );
                     }
                     _ => {}
@@ -1215,6 +1412,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin,
                             remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
                         );
                     }
                     HandshakeAction::Process { remote_guid } => {
@@ -1228,6 +1427,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin,
                             remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
                         );
                     }
                 }
@@ -1238,7 +1439,11 @@ impl DcpsDomainParticipant {
 
     /// Processes any due authentication retries or handshake message resends.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn handle_security_retry<Auth: Authentication, Access: AccessControl>(
+    pub(crate) fn handle_security_retry<
+        Auth: Authentication,
+        Access: AccessControl,
+        Crypto: Cryptographic,
+    >(
         &mut self,
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
@@ -1246,6 +1451,8 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         mut access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) {
         let (Some(auth_plugin), Some(local_identity_handle)) = (auth_plugin, local_identity_handle)
         else {
@@ -1320,7 +1527,13 @@ impl DcpsDomainParticipant {
         for action in actions {
             match action {
                 RetryAction::Fail(remote_guid) => {
-                    self.fail_remote_authentication(remote_guid, now, remote_handles);
+                    self.fail_remote_authentication(
+                        remote_guid,
+                        now,
+                        remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
+                    );
                 }
                 RetryAction::ValidateRemote(remote_guid) => {
                     self.run_validate_remote_identity(
@@ -1331,6 +1544,8 @@ impl DcpsDomainParticipant {
                         local_identity_handle,
                         access_control_plugin.as_deref_mut(),
                         remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
                     );
                 }
                 RetryAction::BeginHandshakeRequest(remote_guid) => {
@@ -1342,6 +1557,8 @@ impl DcpsDomainParticipant {
                         local_identity_handle,
                         access_control_plugin.as_deref_mut(),
                         remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
                     );
                 }
                 RetryAction::BeginHandshakeReply(remote_guid, token, related_id) => {
@@ -1355,6 +1572,8 @@ impl DcpsDomainParticipant {
                         local_identity_handle,
                         access_control_plugin.as_deref_mut(),
                         remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
                     );
                 }
                 RetryAction::ProcessHandshake(remote_guid, token, related_id) => {
@@ -1368,6 +1587,8 @@ impl DcpsDomainParticipant {
                         local_identity_handle,
                         access_control_plugin.as_deref_mut(),
                         remote_handles,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
                     );
                 }
                 RetryAction::Resend(last_msg) => {

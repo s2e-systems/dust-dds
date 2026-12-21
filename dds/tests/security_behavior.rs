@@ -5153,3 +5153,1015 @@ fn remote_datawriter_register_and_dispose_instance_checks_enforced_when_write_pr
     }
     assert!(dispose_calls.load(Ordering::SeqCst) >= 2);
 }
+
+// ============================================================================
+// Sections 9.8.9 (Key Generation) & 9.8.10 (Key Exchange) Security Behavior
+// ============================================================================
+
+fn handshake_auth_stub() -> StubAuthentication {
+    use dust_dds::security::plugins::authentication::{
+        BeginHandshakeRequestOut, ValidateRemoteIdentityOut, ValidationResult,
+    };
+    use dust_dds::security::types::{AuthRequestMessageToken, HandshakeMessageToken};
+
+    StubAuthentication {
+        validate_remote_identity_fn: Some(Box::new(|_, _, _, _| {
+            ValidationResult::ValidationPendingHandshakeRequest(ValidateRemoteIdentityOut {
+                remote_identity_handle: 7,
+                local_auth_request_token: AuthRequestMessageToken::default(),
+            })
+        })),
+        begin_handshake_request_fn: Some(Box::new(|_, _, _| {
+            ValidationResult::ValidationOk(BeginHandshakeRequestOut {
+                handshake_handle: 11,
+                handshake_message_token: HandshakeMessageToken::default(),
+            })
+        })),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn volatile_builtin_endpoints_registered_with_builtin_endpoint_name_and_skip_key_exchange() {
+    use dust_dds::security::plugins::cryptographic::{
+        RegisterLocalDatareaderOut, RegisterLocalDatawriterOut,
+    };
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let volatile_writer_registered = Arc::new(AtomicBool::new(false));
+    let volatile_reader_registered = Arc::new(AtomicBool::new(false));
+    let volatile_writer_handle = Arc::new(Mutex::new(None::<u64>));
+    let volatile_reader_handle = Arc::new(Mutex::new(None::<u64>));
+    let matched_volatile_reader = Arc::new(AtomicBool::new(false));
+    let matched_volatile_writer = Arc::new(AtomicBool::new(false));
+    let volatile_token_exchange_called = Arc::new(AtomicBool::new(false));
+
+    let vwr = volatile_writer_registered.clone();
+    let vwh = volatile_writer_handle.clone();
+    let vrr = volatile_reader_registered.clone();
+    let vrh = volatile_reader_handle.clone();
+    let mvr = matched_volatile_reader.clone();
+    let vwh_for_match = volatile_writer_handle.clone();
+    let mvw = matched_volatile_writer.clone();
+    let vrh_for_match = volatile_reader_handle.clone();
+    let vte_w = volatile_token_exchange_called.clone();
+    let vwh_for_tok = volatile_writer_handle.clone();
+    let vte_r = volatile_token_exchange_called.clone();
+    let vrh_for_tok = volatile_reader_handle.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl::default(),
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datawriter_fn: Some(Box::new(move |_, props, cfg, _| {
+                    if props.iter().any(|p| {
+                        p.name == "dds.sec.builtin_endpoint_name"
+                            && p.value == "BuiltinParticipantVolatileMessageSecureWriter"
+                    }) {
+                        assert!(cfg.is_submessage_protected);
+                        vwr.store(true, Ordering::SeqCst);
+                        *vwh.lock().unwrap() = Some(1001);
+                        Ok(RegisterLocalDatawriterOut {
+                            datawriter_crypto_handle: 1001,
+                            adjusted_algorithm_info: cfg.algorithm_info,
+                        })
+                    } else {
+                        Ok(RegisterLocalDatawriterOut {
+                            datawriter_crypto_handle: 1099,
+                            adjusted_algorithm_info: cfg.algorithm_info,
+                        })
+                    }
+                })),
+                register_local_datareader_fn: Some(Box::new(move |_, props, cfg, _| {
+                    if props.iter().any(|p| {
+                        p.name == "dds.sec.builtin_endpoint_name"
+                            && p.value == "BuiltinParticipantVolatileMessageSecureReader"
+                    }) {
+                        assert!(cfg.is_submessage_protected);
+                        vrr.store(true, Ordering::SeqCst);
+                        *vrh.lock().unwrap() = Some(2001);
+                        Ok(RegisterLocalDatareaderOut {
+                            datareader_crypto_handle: 2001,
+                            adjusted_algorithm_info: cfg.algorithm_info,
+                        })
+                    } else {
+                        Ok(RegisterLocalDatareaderOut {
+                            datareader_crypto_handle: 2099,
+                            adjusted_algorithm_info: cfg.algorithm_info,
+                        })
+                    }
+                })),
+                register_matched_remote_datareader_fn: Some(Box::new(
+                    move |local_dw, _, relay_only| {
+                        if Some(*local_dw) == *vwh_for_match.lock().unwrap() {
+                            assert!(!relay_only);
+                            mvr.store(true, Ordering::SeqCst);
+                        }
+                        Ok(3001)
+                    },
+                )),
+                register_matched_remote_datawriter_fn: Some(Box::new(move |local_dr, _| {
+                    if Some(*local_dr) == *vrh_for_match.lock().unwrap() {
+                        mvw.store(true, Ordering::SeqCst);
+                    }
+                    Ok(4001)
+                })),
+                create_local_datawriter_crypto_tokens_fn: Some(Box::new(move |local_dw, _, _| {
+                    if Some(*local_dw) == *vwh_for_tok.lock().unwrap() {
+                        vte_w.store(true, Ordering::SeqCst);
+                    }
+                    Ok(Vec::new())
+                })),
+                create_local_datareader_crypto_tokens_fn: Some(Box::new(move |local_dr, _, _| {
+                    if Some(*local_dr) == *vrh_for_tok.lock().unwrap() {
+                        vte_r.store(true, Ordering::SeqCst);
+                    }
+                    Ok(Vec::new())
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    assert!(volatile_writer_registered.load(Ordering::SeqCst));
+    assert!(volatile_reader_registered.load(Ordering::SeqCst));
+
+    let _participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl::default(),
+            cryptographic_plugin: security_stubs::StubCryptographic::default(),
+        })
+        .create()
+        .unwrap();
+
+    let start = Instant::now();
+    while !(matched_volatile_reader.load(Ordering::SeqCst)
+        && matched_volatile_writer.load(Ordering::SeqCst))
+    {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Volatile builtin endpoints were not matched with remote participant");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(
+        !volatile_token_exchange_called.load(Ordering::SeqCst),
+        "Volatile builtin endpoints must never invoke create_local_*_crypto_tokens (9.8.9.1)"
+    );
+    drop(participant1);
+}
+
+#[test]
+fn remote_participant_crypto_registered_on_auth_and_unregistered_on_removal() {
+    use dust_dds::security::plugins::cryptographic::RegisterLocalParticipantOut;
+    use std::sync::{Arc, Mutex};
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let registered_remote_from_local = Arc::new(Mutex::new(None::<u64>));
+    let unregistered_participants = Arc::new(Mutex::new(Vec::<u64>::new()));
+
+    let reg_clone = registered_remote_from_local.clone();
+    let unreg_clone = unregistered_participants.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl::default(),
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_participant_fn: Some(Box::new(|_, cfg| {
+                    Ok(RegisterLocalParticipantOut {
+                        participant_crypto_handle: 100,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_participant_fn: Some(Box::new(move |local_handle| {
+                    *reg_clone.lock().unwrap() = Some(*local_handle);
+                    Ok(200)
+                })),
+                unregister_participant_fn: Some(Box::new(move |handle| {
+                    unreg_clone.lock().unwrap().push(handle);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl::default(),
+            cryptographic_plugin: security_stubs::StubCryptographic::default(),
+        })
+        .create()
+        .unwrap();
+
+    let start = Instant::now();
+    while registered_remote_from_local.lock().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("register_matched_remote_participant was not called");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(*registered_remote_from_local.lock().unwrap(), Some(100));
+
+    // Delete participant2 -> participant1 must unregister remote participant handle 200.
+    factory.delete_participant(&participant2).unwrap();
+    let start = Instant::now();
+    while !unregistered_participants.lock().unwrap().contains(&200) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("unregister_participant(200) was not called on remote participant deletion");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Delete participant1 -> must unregister local participant handle 100.
+    factory.delete_participant(&participant1).unwrap();
+    assert!(unregistered_participants.lock().unwrap().contains(&100));
+}
+
+#[test]
+fn builtin_secure_endpoints_registered_according_to_discovery_and_liveliness_protection() {
+    use dust_dds::security::builtin_constants::{
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER,
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER,
+        ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER,
+        ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER,
+        ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER,
+        ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER,
+        ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER,
+        ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER,
+    };
+    use dust_dds::security::plugins::cryptographic::{
+        RegisterLocalDatareaderOut, RegisterLocalDatawriterOut,
+    };
+    use dust_dds::transport::types::EntityId;
+    use std::sync::{Arc, Mutex};
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    // Case 1: discovery=false, liveliness=false -> only volatile writer/reader registered.
+    let writers_unprotected = Arc::new(Mutex::new(Vec::<EntityId>::new()));
+    let readers_unprotected = Arc::new(Mutex::new(Vec::<EntityId>::new()));
+    let wu = writers_unprotected.clone();
+    let ru = readers_unprotected.clone();
+
+    let p_unprot = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: StubAuthentication::default(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_discovery_protected: false,
+                        is_liveliness_protected: false,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datawriter_fn: Some(Box::new(move |_, _, cfg, guid| {
+                    wu.lock().unwrap().push(guid.entity_id());
+                    Ok(RegisterLocalDatawriterOut {
+                        datawriter_crypto_handle: 1,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_local_datareader_fn: Some(Box::new(move |_, _, cfg, guid| {
+                    ru.lock().unwrap().push(guid.entity_id());
+                    Ok(RegisterLocalDatareaderOut {
+                        datareader_crypto_handle: 2,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    assert_eq!(writers_unprotected.lock().unwrap().len(), 1);
+    assert_eq!(readers_unprotected.lock().unwrap().len(), 1);
+    factory.delete_participant(&p_unprot).unwrap();
+
+    // Case 2: discovery=true, liveliness=true -> discovery + liveliness + volatile registered.
+    let writers_protected = Arc::new(Mutex::new(Vec::<EntityId>::new()));
+    let readers_protected = Arc::new(Mutex::new(Vec::<EntityId>::new()));
+    let wp = writers_protected.clone();
+    let rp = readers_protected.clone();
+
+    let p_prot = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: StubAuthentication::default(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_discovery_protected: true,
+                        is_liveliness_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datawriter_fn: Some(Box::new(move |_, _, cfg, guid| {
+                    wp.lock().unwrap().push(guid.entity_id());
+                    Ok(RegisterLocalDatawriterOut {
+                        datawriter_crypto_handle: 1,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_local_datareader_fn: Some(Box::new(move |_, _, cfg, guid| {
+                    rp.lock().unwrap().push(guid.entity_id());
+                    Ok(RegisterLocalDatareaderOut {
+                        datareader_crypto_handle: 2,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let w_ids = writers_protected.lock().unwrap();
+    let r_ids = readers_protected.lock().unwrap();
+    assert!(w_ids.contains(&ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER));
+    assert!(w_ids.contains(&ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER));
+    assert!(w_ids.contains(&ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER));
+    assert!(w_ids.contains(&ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER));
+    assert!(r_ids.contains(&ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER));
+    assert!(r_ids.contains(&ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER));
+    assert!(r_ids.contains(&ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER));
+    assert!(r_ids.contains(&ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER));
+    drop(w_ids);
+    drop(r_ids);
+    factory.delete_participant(&p_prot).unwrap();
+}
+
+#[test]
+fn application_endpoints_crypto_registration_properties_and_relay_only() {
+    use dust_dds::infrastructure::{qos::DataWriterQos, qos_policy::PropertyQosPolicy};
+    use dust_dds::rtps::types::Property;
+    use dust_dds::security::plugins::access_control::CheckRemoteDataReaderOut;
+    use dust_dds::security::plugins::cryptographic::RegisterLocalDatawriterOut;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let user_writer_reg_props = Arc::new(Mutex::new(Vec::<Vec<Property>>::new()));
+    let matched_relay_only = Arc::new(Mutex::new(None::<bool>));
+    let unregistered_writers = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let unregistered_readers = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let next_dw_handle = Arc::new(AtomicUsize::new(500));
+
+    let uwp = user_writer_reg_props.clone();
+    let ndh = next_dw_handle.clone();
+    let mro = matched_relay_only.clone();
+    let unw = unregistered_writers.clone();
+    let unr = unregistered_readers.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                get_datawriter_security_config_fn: Some(Box::new(|_, topic_name, _, _| {
+                    if topic_name == "ProtectedAppTopic" {
+                        Ok(EndpointSecurityConfig {
+                            parent: TopicSecurityConfig {
+                                is_read_protected: true,
+                                ..Default::default()
+                            },
+                            is_submessage_protected: true,
+                            ac_endpoint_properties: vec![Property {
+                                name: "dds.sec.crypto.ac_prop".into(),
+                                value: "from_ac".into(),
+                                propagate: false,
+                            }],
+                            ..Default::default()
+                        })
+                    } else {
+                        Ok(EndpointSecurityConfig::default())
+                    }
+                })),
+                check_remote_datareader_fn: Some(Box::new(|_, _, _| {
+                    Ok(CheckRemoteDataReaderOut { relay_only: true })
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datawriter_fn: Some(Box::new(move |_, props, cfg, guid| {
+                    let is_user = guid.entity_id().entity_kind() == 0x02
+                        || guid.entity_id().entity_kind() == 0x03;
+                    let h = if is_user {
+                        uwp.lock().unwrap().push(props.to_vec());
+                        ndh.fetch_add(1, Ordering::SeqCst) as u64
+                    } else {
+                        10
+                    };
+                    Ok(RegisterLocalDatawriterOut {
+                        datawriter_crypto_handle: h,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_datareader_fn: Some(Box::new(
+                    move |local_dw, _, relay_only| {
+                        if *local_dw == 500 {
+                            *mro.lock().unwrap() = Some(relay_only);
+                            return Ok(600);
+                        }
+                        Ok(699)
+                    },
+                )),
+                unregister_datawriter_fn: Some(Box::new(move |h| {
+                    unw.lock().unwrap().push(h);
+                    Ok(())
+                })),
+                unregister_datareader_fn: Some(Box::new(move |h| {
+                    unr.lock().unwrap().push(h);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_access_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                get_datareader_security_config_fn: Some(Box::new(|_, topic_name, _, _| {
+                    if topic_name == "ProtectedAppTopic" {
+                        Ok(EndpointSecurityConfig {
+                            parent: TopicSecurityConfig {
+                                is_read_protected: true,
+                                ..Default::default()
+                            },
+                            is_submessage_protected: true,
+                            ..Default::default()
+                        })
+                    } else {
+                        Ok(EndpointSecurityConfig::default())
+                    }
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic::default(),
+        })
+        .create()
+        .unwrap();
+
+    // Unprotected topic writer -> must NOT call register_local_datawriter.
+    let unprot_topic = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "UnprotectedAppTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _unprot_writer = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &unprot_topic,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    assert!(user_writer_reg_props.lock().unwrap().is_empty());
+
+    // Protected topic writer -> passes only dds.sec.crypto.* + ac_endpoint_properties.
+    let prot_topic1 = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "ProtectedAppTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let dw_qos = DataWriterQos {
+        property: PropertyQosPolicy {
+            value: vec![
+                Property {
+                    name: "dds.sec.crypto.custom".into(),
+                    value: "ok".into(),
+                    propagate: false,
+                },
+                Property {
+                    name: "other.non_crypto.prop".into(),
+                    value: "filtered_out".into(),
+                    propagate: false,
+                },
+            ],
+            binary_value: Vec::new(),
+        },
+        ..Default::default()
+    };
+    let prot_writer = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &prot_topic1,
+            QosKind::Specific(dw_qos),
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    {
+        let recorded = user_writer_reg_props.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(
+            recorded[0]
+                .iter()
+                .any(|p| p.name == "dds.sec.crypto.custom")
+        );
+        assert!(
+            recorded[0]
+                .iter()
+                .any(|p| p.name == "dds.sec.crypto.ac_prop")
+        );
+        assert!(
+            !recorded[0]
+                .iter()
+                .any(|p| p.name == "other.non_crypto.prop")
+        );
+    }
+
+    // Create matching remote DataReader on participant2 -> verify relay_only == true.
+    let prot_topic2 = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "ProtectedAppTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let sub2 = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _reader2 = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &prot_topic2,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    while matched_relay_only.lock().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("register_matched_remote_datareader was not called for protected writer");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(*matched_relay_only.lock().unwrap(), Some(true));
+
+    // Delete local writer -> must unregister matched remote reader (600) and local writer (500).
+    pub1.delete_datawriter(&prot_writer).unwrap();
+    assert!(unregistered_readers.lock().unwrap().contains(&600));
+    assert!(unregistered_writers.lock().unwrap().contains(&500));
+}
+
+#[test]
+fn participant_crypto_tokens_exchanged_over_volatile_secure_topic() {
+    use dust_dds::security::plugins::cryptographic::RegisterLocalParticipantOut;
+    use dust_dds::security::types::{CryptoToken, DataHolder};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let returned_tokens = Arc::new(AtomicBool::new(false));
+    let received_on_p2 = Arc::new(Mutex::new(None::<(u64, u64, String)>));
+
+    let ret_clone = returned_tokens.clone();
+    let recv_clone = received_on_p2.clone();
+
+    let _participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_rtps_axk_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_participant_fn: Some(Box::new(|_, cfg| {
+                    Ok(RegisterLocalParticipantOut {
+                        participant_crypto_handle: 10,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_participant_fn: Some(Box::new(|_| Ok(20))),
+                create_local_participant_crypto_tokens_fn: Some(Box::new(
+                    |local_h, remote_h, rev| {
+                        assert_eq!(*local_h, 10);
+                        assert_eq!(*remote_h, 20);
+                        assert_eq!(rev, 0);
+                        Ok(vec![CryptoToken(DataHolder {
+                            class_id: "test.participant.crypto.token.p1".into(),
+                            properties: Vec::new(),
+                            binary_properties: Vec::new(),
+                        })])
+                    },
+                )),
+                return_crypto_tokens_fn: Some(Box::new(move |tokens| {
+                    if tokens
+                        .iter()
+                        .any(|t| t.0.class_id == "test.participant.crypto.token.p1")
+                    {
+                        ret_clone.store(true, Ordering::SeqCst);
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let _participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_participant_security_config_fn: Some(Box::new(|_| {
+                    Ok(ParticipantSecurityConfig {
+                        is_rtps_axk_protected: true,
+                        ..Default::default()
+                    })
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_participant_fn: Some(Box::new(|_, cfg| {
+                    Ok(RegisterLocalParticipantOut {
+                        participant_crypto_handle: 30,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_participant_fn: Some(Box::new(|_| Ok(40))),
+                set_remote_participant_crypto_tokens_fn: Some(Box::new(
+                    move |local_h, remote_h, tokens| {
+                        if let Some(tok) = tokens.first() {
+                            *recv_clone.lock().unwrap() =
+                                Some((*local_h, *remote_h, tok.0.class_id.clone()));
+                        }
+                        Ok(())
+                    },
+                )),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let start = Instant::now();
+    while received_on_p2.lock().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("set_remote_participant_crypto_tokens was not called on participant2");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert_eq!(
+        *received_on_p2.lock().unwrap(),
+        Some((30, 40, "test.participant.crypto.token.p1".to_string()))
+    );
+    assert!(returned_tokens.load(Ordering::SeqCst));
+}
+
+#[test]
+fn datawriter_and_datareader_crypto_tokens_exchanged_per_protection_rules() {
+    use dust_dds::security::plugins::cryptographic::{
+        RegisterLocalDatareaderOut, RegisterLocalDatawriterOut,
+    };
+    use dust_dds::security::types::{CryptoToken, DataHolder};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let domain_id = TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id();
+    let factory = DomainParticipantFactory::get_instance();
+
+    let received_dw_tokens_on_p2 = Arc::new(Mutex::new(None::<(u64, u64, String)>));
+    let received_dr_tokens_on_p1 = Arc::new(Mutex::new(None::<(u64, u64, String)>));
+    let payload_only_dr_created_tokens = Arc::new(AtomicBool::new(false));
+
+    let recv_dw = received_dw_tokens_on_p2.clone();
+    let recv_dr = received_dr_tokens_on_p1.clone();
+    let payload_dr_tok = payload_only_dr_created_tokens.clone();
+
+    let participant1 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_datawriter_security_config_fn: Some(Box::new(|_, topic_name, _, _| {
+                    if topic_name == "SubmsgProtectedTopic" {
+                        Ok(EndpointSecurityConfig {
+                            is_submessage_protected: true,
+                            ..Default::default()
+                        })
+                    } else if topic_name == "PayloadOnlyTopic" {
+                        Ok(EndpointSecurityConfig {
+                            is_payload_protected: true,
+                            ..Default::default()
+                        })
+                    } else {
+                        Ok(EndpointSecurityConfig::default())
+                    }
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datawriter_fn: Some(Box::new(|_, _, cfg, guid| {
+                    let is_user = guid.entity_id().entity_kind() == 0x02
+                        || guid.entity_id().entity_kind() == 0x03;
+                    let handle = if is_user {
+                        if cfg.is_submessage_protected {
+                            701
+                        } else {
+                            702
+                        }
+                    } else {
+                        10
+                    };
+                    Ok(RegisterLocalDatawriterOut {
+                        datawriter_crypto_handle: handle,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_datareader_fn: Some(Box::new(|local_dw, _, _| {
+                    Ok(match *local_dw {
+                        701 => 801,
+                        702 => 802,
+                        _ => 899,
+                    })
+                })),
+                create_local_datawriter_crypto_tokens_fn: Some(Box::new(|local_dw, _, _| {
+                    let cid = match *local_dw {
+                        701 => "dw.submsg.token",
+                        702 => "dw.payload.token",
+                        _ => "dw.other",
+                    };
+                    Ok(vec![CryptoToken(DataHolder {
+                        class_id: cid.into(),
+                        properties: Vec::new(),
+                        binary_properties: Vec::new(),
+                    })])
+                })),
+                set_remote_datareader_crypto_tokens_fn: Some(Box::new(
+                    move |remote_dr, local_dw, tokens| {
+                        if *local_dw == 701 {
+                            if let Some(tok) = tokens.first() {
+                                *recv_dr.lock().unwrap() =
+                                    Some((*remote_dr, *local_dw, tok.0.class_id.clone()));
+                            }
+                        }
+                        Ok(())
+                    },
+                )),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    let participant2 = factory
+        .participant_builder(domain_id)
+        .security(DdsSecurityPlugins {
+            authentication_plugin: handshake_auth_stub(),
+            access_control_plugin: StubAccessControl {
+                get_datareader_security_config_fn: Some(Box::new(|_, topic_name, _, _| {
+                    if topic_name == "SubmsgProtectedTopic" {
+                        Ok(EndpointSecurityConfig {
+                            is_submessage_protected: true,
+                            ..Default::default()
+                        })
+                    } else if topic_name == "PayloadOnlyTopic" {
+                        Ok(EndpointSecurityConfig {
+                            is_payload_protected: true,
+                            ..Default::default()
+                        })
+                    } else {
+                        Ok(EndpointSecurityConfig::default())
+                    }
+                })),
+                ..Default::default()
+            },
+            cryptographic_plugin: security_stubs::StubCryptographic {
+                register_local_datareader_fn: Some(Box::new(|_, _, cfg, guid| {
+                    let is_user = guid.entity_id().entity_kind() == 0x04
+                        || guid.entity_id().entity_kind() == 0x07;
+                    let handle = if is_user {
+                        if cfg.is_submessage_protected {
+                            901
+                        } else {
+                            902
+                        }
+                    } else {
+                        20
+                    };
+                    Ok(RegisterLocalDatareaderOut {
+                        datareader_crypto_handle: handle,
+                        adjusted_algorithm_info: cfg.algorithm_info,
+                    })
+                })),
+                register_matched_remote_datawriter_fn: Some(Box::new(|local_dr, _| {
+                    Ok(match *local_dr {
+                        901 => 951,
+                        902 => 952,
+                        _ => 999,
+                    })
+                })),
+                create_local_datareader_crypto_tokens_fn: Some(Box::new(move |local_dr, _, _| {
+                    if *local_dr == 902 {
+                        payload_dr_tok.store(true, Ordering::SeqCst);
+                    }
+                    Ok(vec![CryptoToken(DataHolder {
+                        class_id: "dr.submsg.token".into(),
+                        properties: Vec::new(),
+                        binary_properties: Vec::new(),
+                    })])
+                })),
+                set_remote_datawriter_crypto_tokens_fn: Some(Box::new(
+                    move |remote_dw, local_dr, tokens| {
+                        if *local_dr == 901 {
+                            if let Some(tok) = tokens.first() {
+                                *recv_dw.lock().unwrap() =
+                                    Some((*remote_dw, *local_dr, tok.0.class_id.clone()));
+                            }
+                        }
+                        Ok(())
+                    },
+                )),
+                ..Default::default()
+            },
+        })
+        .create()
+        .unwrap();
+
+    // 1. Submessage-protected topic: BOTH DataWriter and DataReader exchange crypto tokens.
+    let t1_sub = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "SubmsgProtectedTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let pub1 = participant1
+        .create_publisher(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _w1_sub = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &t1_sub,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let t2_sub = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "SubmsgProtectedTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let sub2 = participant2
+        .create_subscriber(QosKind::Default, NO_LISTENER, NO_STATUS)
+        .unwrap();
+    let _r2_sub = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &t2_sub,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    // 2. Payload-only-protected topic: DataReader must NOT call create_local_datareader_crypto_tokens (9.8.10.3).
+    let t1_pay = participant1
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "PayloadOnlyTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let w1_pay = pub1
+        .create_datawriter::<SecurityBehaviorTestMsg>(
+            &t1_pay,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let t2_pay = participant2
+        .create_topic::<SecurityBehaviorTestMsg>(
+            "PayloadOnlyTopic",
+            "SecurityBehaviorTestMsg",
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+    let r2_pay = sub2
+        .create_datareader::<SecurityBehaviorTestMsg>(
+            &t2_pay,
+            QosKind::Default,
+            NO_LISTENER,
+            NO_STATUS,
+        )
+        .unwrap();
+
+    let start = Instant::now();
+    loop {
+        if received_dw_tokens_on_p2.lock().unwrap().is_some()
+            && received_dr_tokens_on_p1.lock().unwrap().is_some()
+            && w1_pay.get_matched_subscriptions().unwrap().len() == 1
+            && r2_pay.get_matched_publications().unwrap().len() == 1
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("Endpoint crypto token exchange timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert_eq!(
+        *received_dw_tokens_on_p2.lock().unwrap(),
+        Some((951, 901, "dw.submsg.token".to_string()))
+    );
+    assert_eq!(
+        *received_dr_tokens_on_p1.lock().unwrap(),
+        Some((801, 701, "dr.submsg.token".to_string()))
+    );
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(
+        !payload_only_dr_created_tokens.load(Ordering::SeqCst),
+        "Payload-only DataReader must not call create_local_datareader_crypto_tokens (9.8.10.3)"
+    );
+}

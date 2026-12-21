@@ -1037,17 +1037,26 @@ impl DcpsDomainParticipant {
         self,
         access_control_plugin,
         local_permissions_handle,
-        remote_handles
+        remote_handles,
+        transport_participant,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn process_discovered_readers<
         Auth: Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
     >(
         &mut self,
         now: Time,
+        transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         mut access_control_plugin: Option<&mut Access>,
         local_permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) {
         if self.domain_participant.discovered_reader_list.is_empty()
             || self
@@ -1061,6 +1070,7 @@ impl DcpsDomainParticipant {
         let security_enabled = self.security_info.is_some();
         let local_prefix =
             Guid::from(<[u8; 16]>::from(self.domain_participant.instance_handle)).prefix();
+        let mut newly_matched_remote_readers: Vec<(Guid, Guid, bool)> = Vec::new();
 
         let DomainParticipantEntity {
             discovered_reader_list,
@@ -1558,6 +1568,18 @@ impl DcpsDomainParticipant {
                                     data_writer
                                         .transport_writer
                                         .add_matched_reader(reader_proxy);
+                                    if discovered_reader_data
+                                        .reader_proxy
+                                        .remote_reader_guid
+                                        .prefix()
+                                        != local_prefix
+                                    {
+                                        newly_matched_remote_readers.push((
+                                            data_writer.transport_writer.guid(),
+                                            discovered_reader_data.reader_proxy.remote_reader_guid,
+                                            relay_only,
+                                        ));
+                                    }
 
                                     let is_listener_enabled = data_writer
                                         .listener_mask
@@ -1774,6 +1796,22 @@ impl DcpsDomainParticipant {
                 }
             }
         }
+
+        if let Some(crypto) = crypto_plugin {
+            for (local_writer_guid, remote_reader_guid, relay_only) in newly_matched_remote_readers
+            {
+                self.register_matched_user_datareader_crypto(
+                    local_writer_guid,
+                    remote_reader_guid,
+                    relay_only,
+                    now,
+                    transport_participant,
+                    remote_handles,
+                    crypto,
+                    crypto_handles,
+                );
+            }
+        }
     }
 
     #[tracing::instrument(skip(self))]
@@ -1806,17 +1844,26 @@ impl DcpsDomainParticipant {
         self,
         access_control_plugin,
         local_permissions_handle,
-        remote_handles
+        remote_handles,
+        transport_participant,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn process_discovered_writers<
         Auth: Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
     >(
         &mut self,
         now: Time,
+        transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         mut access_control_plugin: Option<&mut Access>,
         local_permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) {
         if self.domain_participant.discovered_writer_list.is_empty()
             || self
@@ -1830,6 +1877,7 @@ impl DcpsDomainParticipant {
         let security_enabled = self.security_info.is_some();
         let local_prefix =
             Guid::from(<[u8; 16]>::from(self.domain_participant.instance_handle)).prefix();
+        let mut newly_matched_remote_writers: Vec<(Guid, Guid, bool)> = Vec::new();
 
         let DomainParticipantEntity {
             discovered_writer_list,
@@ -2312,6 +2360,22 @@ impl DcpsDomainParticipant {
                                     data_reader
                                         .transport_reader
                                         .add_matched_writer(&writer_proxy);
+                                    if discovered_writer_data
+                                        .writer_proxy
+                                        .remote_writer_guid
+                                        .prefix()
+                                        != local_prefix
+                                    {
+                                        let is_submessage_protected = data_reader
+                                            .security_config
+                                            .as_ref()
+                                            .is_some_and(|c| c.is_submessage_protected);
+                                        newly_matched_remote_writers.push((
+                                            data_reader.transport_reader.guid(),
+                                            discovered_writer_data.writer_proxy.remote_writer_guid,
+                                            is_submessage_protected,
+                                        ));
+                                    }
 
                                     let is_listener_enabled = data_reader
                                         .listener_mask
@@ -2509,6 +2573,23 @@ impl DcpsDomainParticipant {
                         }
                     }
                 }
+            }
+        }
+
+        if let Some(crypto) = crypto_plugin {
+            for (local_reader_guid, remote_writer_guid, is_submessage_protected) in
+                newly_matched_remote_writers
+            {
+                self.register_matched_user_datawriter_crypto(
+                    local_reader_guid,
+                    remote_writer_guid,
+                    is_submessage_protected,
+                    now,
+                    transport_participant,
+                    remote_handles,
+                    crypto,
+                    crypto_handles,
+                );
             }
         }
     }
@@ -3239,11 +3320,14 @@ impl DcpsDomainParticipant {
         auth_plugin,
         local_identity_handle,
         access_control_plugin,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub(crate) fn add_discovered_participant<
         Auth: Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
     >(
         &mut self,
         discovered_participant_data: &SpdpDiscoveredParticipantData,
@@ -3254,6 +3338,10 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) -> bool {
         // Check that the domainId of the discovered participant equals the local one.
         // If it is not equal then there the local endpoints are not configured to
@@ -3379,6 +3467,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin,
                             remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
                         );
                     }
                 } else {
@@ -3409,6 +3499,8 @@ impl DcpsDomainParticipant {
                         now,
                         access_control_plugin,
                         remote_handles,
+                        crypto_plugin,
+                        crypto_handles,
                     ) {
                         return false;
                     }
@@ -3453,6 +3545,8 @@ impl DcpsDomainParticipant {
                             local_identity_handle,
                             access_control_plugin,
                             remote_handles,
+                            crypto_plugin,
+                            crypto_handles,
                         );
                     }
                     let handle = InstanceHandle::new(

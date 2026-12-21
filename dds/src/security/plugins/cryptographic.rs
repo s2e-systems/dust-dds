@@ -9,7 +9,9 @@ use crate::{
         ParticipantCryptoTokenSeq, ParticipantSecurityAlgorithmInfo, ParticipantSecurityConfig,
         SecureSubmessageCategory,
     },
+    transport::types::Guid,
 };
+use alloc::vec::Vec;
 
 /// Output of [`register_local_participant`](CryptoKeyFactory::register_local_participant).
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
@@ -41,7 +43,19 @@ pub struct RegisterLocalDatareaderOut<DatareaderCryptoHandle> {
 /// Cryptographic plugin interface as defined in Section 9.5.1 of the DDS Security specification.
 ///
 /// Combines [`CryptoKeyFactory`], [`CryptoKeyExchange`], and [`CryptoTransform`].
-pub trait Cryptographic: CryptoKeyFactory + CryptoKeyExchange + CryptoTransform {}
+pub trait Cryptographic:
+    CryptoKeyFactory
+    + CryptoKeyExchange<
+        ParticipantCryptoHandle = <Self as CryptoKeyFactory>::ParticipantCryptoHandle,
+        DatawriterCryptoHandle = <Self as CryptoKeyFactory>::DatawriterCryptoHandle,
+        DatareaderCryptoHandle = <Self as CryptoKeyFactory>::DatareaderCryptoHandle,
+    > + CryptoTransform<
+        ParticipantCryptoHandle = <Self as CryptoKeyFactory>::ParticipantCryptoHandle,
+        DatawriterCryptoHandle = <Self as CryptoKeyFactory>::DatawriterCryptoHandle,
+        DatareaderCryptoHandle = <Self as CryptoKeyFactory>::DatareaderCryptoHandle,
+    >
+{
+}
 
 impl Cryptographic for () {}
 
@@ -124,6 +138,7 @@ pub trait CryptoKeyFactory: Send + 'static {
     /// * `participant_crypto` - A [`ParticipantCryptoHandle`](Self::ParticipantCryptoHandle) returned by a prior call to `register_local_participant`.
     /// * `local_datawriter_properties` - Properties from the `PropertyQosPolicy` of the local `DataWriter` whose name has the prefix `"dds.sec.crypto."`.
     /// * `datawriter_security_config` - The [`EndpointSecurityConfig`] returned by `get_datawriter_security_config` on `AccessControl`.
+    /// * `endpoint_guid` - The RTPS [`Guid`] of the local `DataWriter`.
     ///
     /// # Errors
     ///
@@ -133,6 +148,7 @@ pub trait CryptoKeyFactory: Send + 'static {
         participant_crypto: &Self::ParticipantCryptoHandle,
         local_datawriter_properties: &[Property],
         datawriter_security_config: &EndpointSecurityConfig,
+        endpoint_guid: Guid,
     ) -> Result<RegisterLocalDatawriterOut<Self::DatawriterCryptoHandle>, SecurityException>;
 
     /// Registers a remote `DataReader` with the Cryptographic Plugin.
@@ -159,7 +175,7 @@ pub trait CryptoKeyFactory: Send + 'static {
         remote_participant_crypto: &Self::ParticipantCryptoHandle,
         shared_secret: &A::SharedSecretHandle,
         relay_only: bool,
-    ) -> Result<Self::DatawriterCryptoHandle, SecurityException>
+    ) -> Result<Self::DatareaderCryptoHandle, SecurityException>
     where
         A: Authentication;
 
@@ -170,6 +186,7 @@ pub trait CryptoKeyFactory: Send + 'static {
     /// * `participant_crypto` - A [`ParticipantCryptoHandle`](Self::ParticipantCryptoHandle) returned by a prior call to `register_local_participant`.
     /// * `local_datareader_properties` - Properties from the `PropertyQosPolicy` of the local `DataReader` whose name has the prefix `"dds.sec.crypto."`.
     /// * `datareader_security_config` - The [`EndpointSecurityConfig`] returned by `get_datareader_security_config` on `AccessControl`.
+    /// * `endpoint_guid` - The RTPS [`Guid`] of the local `DataReader`.
     ///
     /// # Errors
     ///
@@ -179,6 +196,7 @@ pub trait CryptoKeyFactory: Send + 'static {
         participant_crypto: &Self::ParticipantCryptoHandle,
         local_datareader_properties: &[Property],
         datareader_security_config: &EndpointSecurityConfig,
+        endpoint_guid: Guid,
     ) -> Result<RegisterLocalDatareaderOut<Self::DatareaderCryptoHandle>, SecurityException>;
 
     /// Registers a remote `DataWriter` with the Cryptographic Plugin.
@@ -203,7 +221,7 @@ pub trait CryptoKeyFactory: Send + 'static {
         local_datareader_crypto_handle: &Self::DatareaderCryptoHandle,
         remote_participant_crypto: &Self::ParticipantCryptoHandle,
         shared_secret: &A::SharedSecretHandle,
-    ) -> Result<Self::DatareaderCryptoHandle, SecurityException>
+    ) -> Result<Self::DatawriterCryptoHandle, SecurityException>
     where
         A: Authentication;
 
@@ -259,7 +277,7 @@ pub trait CryptoKeyFactory: Send + 'static {
     /// # Arguments
     ///
     /// * `datawriter_crypto_handle` - A [`DatawriterCryptoHandle`](Self::DatawriterCryptoHandle) returned by a prior call
-    ///   to `register_local_datawriter` or `register_matched_remote_datareader`.
+    ///   to `register_local_datawriter` or `register_matched_remote_datawriter`.
     ///
     /// # Errors
     ///
@@ -274,7 +292,7 @@ pub trait CryptoKeyFactory: Send + 'static {
     /// # Arguments
     ///
     /// * `datareader_crypto_handle` - A [`DatareaderCryptoHandle`](Self::DatareaderCryptoHandle) returned by a prior call
-    ///   to `register_local_datareader` or `register_matched_remote_datawriter`.
+    ///   to `register_local_datareader` or `register_matched_remote_datareader`.
     ///
     /// # Errors
     ///
@@ -320,16 +338,20 @@ impl CryptoKeyFactory for () {
         A: Authentication,
         C: AccessControl,
     {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn register_local_datawriter(
         &mut self,
         _participant_crypto: &Self::ParticipantCryptoHandle,
         _local_datawriter_properties: &[Property],
-        _datawriter_security_config: &EndpointSecurityConfig,
+        datawriter_security_config: &EndpointSecurityConfig,
+        _endpoint_guid: Guid,
     ) -> Result<RegisterLocalDatawriterOut<Self::DatawriterCryptoHandle>, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(RegisterLocalDatawriterOut {
+            datawriter_crypto_handle: (),
+            adjusted_algorithm_info: datawriter_security_config.algorithm_info,
+        })
     }
 
     fn register_matched_remote_datareader<A>(
@@ -338,20 +360,24 @@ impl CryptoKeyFactory for () {
         _remote_participant_crypto: &Self::ParticipantCryptoHandle,
         _shared_secret: &A::SharedSecretHandle,
         _relay_only: bool,
-    ) -> Result<Self::DatawriterCryptoHandle, SecurityException>
+    ) -> Result<Self::DatareaderCryptoHandle, SecurityException>
     where
         A: Authentication,
     {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn register_local_datareader(
         &mut self,
         _participant_crypto: &Self::ParticipantCryptoHandle,
         _local_datareader_properties: &[Property],
-        _datareader_security_config: &EndpointSecurityConfig,
+        datareader_security_config: &EndpointSecurityConfig,
+        _endpoint_guid: Guid,
     ) -> Result<RegisterLocalDatareaderOut<Self::DatareaderCryptoHandle>, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(RegisterLocalDatareaderOut {
+            datareader_crypto_handle: (),
+            adjusted_algorithm_info: datareader_security_config.algorithm_info,
+        })
     }
 
     fn register_matched_remote_datawriter<A>(
@@ -359,18 +385,18 @@ impl CryptoKeyFactory for () {
         _local_datareader_crypto_handle: &Self::DatareaderCryptoHandle,
         _remote_participant_crypto: &Self::ParticipantCryptoHandle,
         _shared_secret: &A::SharedSecretHandle,
-    ) -> Result<Self::DatareaderCryptoHandle, SecurityException>
+    ) -> Result<Self::DatawriterCryptoHandle, SecurityException>
     where
         A: Authentication,
     {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn revise_local_entity_keys(
         &mut self,
         _participant_crypto_handle: &Self::ParticipantCryptoHandle,
     ) -> Result<CryptoTransformKeyRevisionIntHolder, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(0)
     }
 
     fn activate_key_revision(
@@ -378,28 +404,28 @@ impl CryptoKeyFactory for () {
         _participant_crypto_handle: &Self::ParticipantCryptoHandle,
         _key_revision: CryptoTransformKeyRevisionIntHolder,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn unregister_participant(
         &mut self,
         _participant_crypto_handle: Self::ParticipantCryptoHandle,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn unregister_datawriter(
         &mut self,
         _datawriter_crypto_handle: Self::DatawriterCryptoHandle,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn unregister_datareader(
         &mut self,
         _datareader_crypto_handle: Self::DatareaderCryptoHandle,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 }
 
@@ -552,7 +578,7 @@ impl CryptoKeyExchange for () {
         _remote_participant_crypto: &Self::ParticipantCryptoHandle,
         _key_revision: CryptoTransformKeyRevisionIntHolder,
     ) -> Result<ParticipantCryptoTokenSeq, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(Vec::new())
     }
 
     fn set_remote_participant_crypto_tokens(
@@ -561,7 +587,7 @@ impl CryptoKeyExchange for () {
         _remote_participant_crypto: &Self::ParticipantCryptoHandle,
         _remote_participant_tokens: ParticipantCryptoTokenSeq,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn create_local_datawriter_crypto_tokens(
@@ -570,7 +596,7 @@ impl CryptoKeyExchange for () {
         _remote_datareader_crypto: &Self::DatareaderCryptoHandle,
         _key_revision: CryptoTransformKeyRevisionIntHolder,
     ) -> Result<DatawriterCryptoTokenSeq, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(Vec::new())
     }
 
     fn set_remote_datawriter_crypto_tokens(
@@ -579,7 +605,7 @@ impl CryptoKeyExchange for () {
         _local_datareader_crypto: &Self::DatareaderCryptoHandle,
         _remote_datawriter_tokens: DatawriterCryptoTokenSeq,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn create_local_datareader_crypto_tokens(
@@ -588,7 +614,7 @@ impl CryptoKeyExchange for () {
         _remote_datawriter_crypto: &Self::DatawriterCryptoHandle,
         _key_revision: CryptoTransformKeyRevisionIntHolder,
     ) -> Result<DatareaderCryptoTokenSeq, SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(Vec::new())
     }
 
     fn set_remote_datareader_crypto_tokens(
@@ -597,14 +623,14 @@ impl CryptoKeyExchange for () {
         _local_datawriter_crypto: &Self::DatawriterCryptoHandle,
         _remote_datareader_tokens: DatareaderCryptoTokenSeq,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 
     fn return_crypto_tokens(
         &mut self,
         _crypto_tokens: CryptoTokenSeq,
     ) -> Result<(), SecurityException> {
-        unreachable!("Placeholder should never be called")
+        Ok(())
     }
 }
 

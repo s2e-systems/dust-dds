@@ -3,6 +3,7 @@ pub mod builtin_data_reader;
 pub mod builtin_publisher;
 pub mod builtin_subscriber;
 pub mod communication_methods;
+pub mod crypto_methods;
 pub mod data_reader_entity;
 pub mod data_writer_entity;
 pub mod discovery_methods;
