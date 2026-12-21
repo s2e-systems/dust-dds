@@ -25,7 +25,32 @@ impl<'a> Iterator for MessageReceiver<'a> {
     type Item = RtpsSubmessageReadKind<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        for submessage in self.submessage_iter.by_ref() {
+        self.next_with_raw().map(|(submessage, _)| submessage)
+    }
+}
+
+impl<'a> MessageReceiver<'a> {
+    pub fn new(message: &RtpsMessageRead<'a>) -> Self {
+        let header = message.header();
+        Self {
+            source_version: header.version(),
+            source_vendor_id: header.vendor_id(),
+            source_guid_prefix: header.guid_prefix(),
+            dest_guid_prefix: GUIDPREFIX_UNKNOWN,
+            _unicast_reply_locator_list: Vec::new(),
+            _multicast_reply_locator_list: Vec::new(),
+            have_timestamp: false,
+            timestamp: TIME_INVALID,
+            submessage_iter: message.submessages(),
+        }
+    }
+
+    pub fn remaining_bytes(&self) -> &'a [u8] {
+        self.submessage_iter.remaining_bytes()
+    }
+
+    pub fn next_with_raw(&mut self) -> Option<(RtpsSubmessageReadKind<'a>, &'a [u8])> {
+        while let Some((submessage, raw)) = self.submessage_iter.next_with_raw() {
             match submessage {
                 RtpsSubmessageReadKind::AckNack(_)
                 | RtpsSubmessageReadKind::Data(_)
@@ -38,7 +63,7 @@ impl<'a> Iterator for MessageReceiver<'a> {
                 | RtpsSubmessageReadKind::SecurePostfix(_)
                 | RtpsSubmessageReadKind::SecurePrefix(_)
                 | RtpsSubmessageReadKind::SecureRTPSPostfix(_)
-                | RtpsSubmessageReadKind::SecureRTPSPrefix(_) => return Some(submessage),
+                | RtpsSubmessageReadKind::SecureRTPSPrefix(_) => return Some((submessage, raw)),
 
                 RtpsSubmessageReadKind::InfoDestination(m) => {
                     self.dest_guid_prefix = m.guid_prefix();
@@ -63,23 +88,6 @@ impl<'a> Iterator for MessageReceiver<'a> {
             }
         }
         None
-    }
-}
-
-impl<'a> MessageReceiver<'a> {
-    pub fn new(message: &RtpsMessageRead<'a>) -> Self {
-        let header = message.header();
-        Self {
-            source_version: header.version(),
-            source_vendor_id: header.vendor_id(),
-            source_guid_prefix: header.guid_prefix(),
-            dest_guid_prefix: GUIDPREFIX_UNKNOWN,
-            _unicast_reply_locator_list: Vec::new(),
-            _multicast_reply_locator_list: Vec::new(),
-            have_timestamp: false,
-            timestamp: TIME_INVALID,
-            submessage_iter: message.submessages(),
-        }
     }
 
     pub fn source_guid_prefix(&self) -> GuidPrefix {

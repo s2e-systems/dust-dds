@@ -23,7 +23,7 @@ use core::ops::Range;
 // This files shall only contain the types as listed in the DDS-RTPS Version 2.3
 // 8.3.5 RTPS SubmessageElements
 
-const PID_SENTINEL: i16 = 0x0001;
+pub const PID_SENTINEL: i16 = 0x0001;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceNumberSet {
@@ -493,9 +493,6 @@ impl WriteIntoBytes for ParameterListWrite {
             16_i16.write_into_bytes(buf);
             writer_group_info.writer_set.write_into_bytes(buf);
         }
-
-        PID_SENTINEL.write_into_bytes(buf);
-        [0_u8; 2].write_into_bytes(buf);
     }
 }
 
