@@ -1870,7 +1870,7 @@ impl DcpsDomainParticipant {
                     data_frag_submessage,
                     was_rtps_protected,
                     was_submessage_protected,
-                    crypto_plugin.as_deref_mut(),
+                    crypto_plugin,
                     crypto_handles,
                 );
             }
@@ -2094,42 +2094,38 @@ impl DcpsDomainParticipant {
             .as_ref()
             .map(|s| &s.participant_security_config);
 
-        if data_submessage.reader_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER
+        if (data_submessage.reader_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER
             || (data_submessage.reader_id() == ENTITYID_UNKNOWN
-                && data_submessage.writer_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER)
+                && data_submessage.writer_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER))
+            && was_rtps_protected
+            || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
         {
-            if was_rtps_protected
-                || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
-            {
-                self.domain_participant
-                    .builtin_subscriber
-                    .dcps_participant_reader
-                    .on_data_submessage(
-                        data_submessage,
-                        message_receiver.source_guid_prefix(),
-                        message_receiver.source_timestamp(),
-                    );
-            }
+            self.domain_participant
+                .builtin_subscriber
+                .dcps_participant_reader
+                .on_data_submessage(
+                    data_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
         }
         if let Some(stateless_reader) = &mut self
             .domain_participant
             .builtin_subscriber
             .participant_stateless_message_reader
         {
-            if data_submessage.reader_id() == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER
+            if (data_submessage.reader_id() == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER
                 || (data_submessage.reader_id() == ENTITYID_UNKNOWN
                     && data_submessage.writer_id()
-                        == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER)
+                        == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER))
+                && was_rtps_protected
+                || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
             {
-                if was_rtps_protected
-                    || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
-                {
-                    stateless_reader.on_data_submessage(
-                        data_submessage,
-                        message_receiver.source_guid_prefix(),
-                        message_receiver.source_timestamp(),
-                    );
-                }
+                stateless_reader.on_data_submessage(
+                    data_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
             }
         }
         for dr in self
