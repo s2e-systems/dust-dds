@@ -1738,149 +1738,388 @@ impl DcpsDomainParticipant {
 
     #[tracing::instrument(skip(self, data_message))]
     pub fn handle_data(&mut self, data_message: &[u8], now: Time) {
-        if let Ok(rtps_message) = RtpsMessageRead::try_from(data_message) {
-            if let Some(matched_participant) = self
-                .domain_participant
-                .discovered_participant_list
-                .iter_mut()
-                .find(|x| x.guid_prefix == rtps_message.header().guid_prefix())
-            {
-                matched_participant.last_communication_timestamp = now;
+        let empty_handles = super::crypto_methods::CryptoHandles::<()>::default();
+        self.handle_data_secure(data_message, now, None, &empty_handles);
+    }
+
+    #[tracing::instrument(skip(self, data_message, crypto_plugin, crypto_handles))]
+    pub fn handle_data_secure<Crypto: Cryptographic>(
+        &mut self,
+        data_message: &[u8],
+        now: Time,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
+    ) {
+        let Ok(initial_rtps_message) = RtpsMessageRead::try_from(data_message) else {
+            return;
+        };
+        let header_guid_prefix = initial_rtps_message.header().guid_prefix();
+
+        let (decoded_rtps_bytes, was_rtps_protected) = match initial_rtps_message
+            .submessages()
+            .next()
+        {
+            Some(RtpsSubmessageReadKind::SecureRTPSPrefix(srtps_prefix)) => {
+                let Some(crypto) = crypto_plugin.as_deref_mut() else {
+                    // Protected RTPS message cannot be decoded without a crypto plugin.
+                    return;
+                };
+                match super::crypto_methods::decode_rtps_message_if_protected(
+                    data_message,
+                    header_guid_prefix,
+                    srtps_prefix.pre_shared_key_flag(),
+                    crypto,
+                    crypto_handles,
+                ) {
+                    Ok(Some(plain_bytes)) => (Some(plain_bytes), true),
+                    _ => return,
+                }
             }
+            _ => (None, false),
+        };
 
-            let mut message_receiver = MessageReceiver::new(&rtps_message);
+        let working_message = decoded_rtps_bytes.as_deref().unwrap_or(data_message);
+        let Ok(rtps_message) = RtpsMessageRead::try_from(working_message) else {
+            return;
+        };
 
-            while let Some(submessage) = message_receiver.next() {
-                match &submessage {
-                    RtpsSubmessageReadKind::Data(data_submessage) => {
-                        self.handle_data_submessage(&message_receiver, data_submessage);
-                    }
-                    RtpsSubmessageReadKind::DataFrag(data_frag_submessage) => {
-                        self.handle_data_frag_submessage(&message_receiver, data_frag_submessage);
-                    }
-                    RtpsSubmessageReadKind::Gap(gap_submessage) => {
-                        self.handle_gap_submessage(&message_receiver, gap_submessage);
-                    }
-                    RtpsSubmessageReadKind::Heartbeat(heartbeat_submessage) => {
-                        self.handle_heartbeat_submessage(&message_receiver, heartbeat_submessage);
-                    }
-                    RtpsSubmessageReadKind::HeartbeatFrag(heartbeat_frag_submessage) => {
-                        for dr in self
-                            .domain_participant
-                            .user_defined_subscriber_list
-                            .iter_mut()
-                            .flat_map(|s| s.data_reader_list.iter_mut().map(|dr| &mut dr.reader))
-                            .chain(
-                                self.domain_participant
-                                    .builtin_subscriber
-                                    .stateful_data_reader_list_mut(),
-                            )
-                        {
-                            let writer_guid = Guid::new(
-                                message_receiver.source_guid_prefix(),
-                                heartbeat_frag_submessage.writer_id(),
-                            );
-                            if let Some(writer_proxy) =
-                                dr.transport_reader.matched_writer_lookup(writer_guid)
-                            {
-                                if writer_proxy.last_received_heartbeat_frag_count()
-                                    < heartbeat_frag_submessage.count()
-                                {
-                                    writer_proxy.set_last_received_heartbeat_frag_count(
-                                        heartbeat_frag_submessage.count(),
-                                    );
-                                    writer_proxy.set_must_send_acknacks(true);
-                                }
-                            }
-                        }
-                    }
-                    RtpsSubmessageReadKind::AckNack(ack_nack_submessage) => {
-                        for dw in self
-                            .domain_participant
-                            .user_defined_publisher_list
-                            .iter_mut()
-                            .flat_map(|p| p.data_writer_list.iter_mut())
-                        {
-                            if dw
-                                .transport_writer
-                                .on_acknack_submessage_received(
-                                    ack_nack_submessage,
-                                    message_receiver.source_guid_prefix(),
-                                )
-                                .is_some()
-                            {
-                                if let Some(x) = dw.acknowledgement_notification.take() {
-                                    x.send(());
-                                }
+        if let Some(matched_participant) = self
+            .domain_participant
+            .discovered_participant_list
+            .iter_mut()
+            .find(|x| x.guid_prefix == rtps_message.header().guid_prefix())
+        {
+            matched_participant.last_communication_timestamp = now;
+        }
 
-                                if dw
-                                    .transport_writer
-                                    .is_change_acknowledged(dw.last_change_sequence_number)
-                                {
-                                    for n in dw.wait_for_acknowledgments_notification.drain(..) {
-                                        n.send(Ok(()));
-                                    }
-                                }
-                                dw.prune_obsolete_changes();
-                            }
-                        }
-                        for dw in self
-                            .domain_participant
-                            .builtin_publisher
-                            .stateful_data_writer_list_mut()
-                        {
-                            dw.transport_writer.on_acknack_submessage_received(
-                                ack_nack_submessage,
-                                message_receiver.source_guid_prefix(),
-                            );
-                        }
+        let submessages_data = rtps_message.submessages_data();
+        let mut message_receiver = MessageReceiver::new(&rtps_message);
+
+        while let Some((submessage, raw_submessage)) = message_receiver.next_with_raw() {
+            match &submessage {
+                RtpsSubmessageReadKind::SecurePrefix(_) => {
+                    let tail_len = raw_submessage.len() + message_receiver.remaining_bytes().len();
+                    let start = submessages_data.len().saturating_sub(tail_len);
+                    let Some((group, _rest)) =
+                        crate::rtps_messages::overall_structure::extract_secure_submessage_group(
+                            &submessages_data[start..],
+                        )
+                    else {
+                        continue;
+                    };
+                    let consumed_after_prefix = group.len().saturating_sub(raw_submessage.len());
+                    message_receiver.skip_bytes(consumed_after_prefix);
+
+                    let Some(crypto) = crypto_plugin.as_deref_mut() else {
+                        continue;
+                    };
+                    let Some(decoded_bytes) =
+                        super::crypto_methods::decode_secure_submessage_group(
+                            group,
+                            message_receiver.source_guid_prefix(),
+                            crypto,
+                            crypto_handles,
+                        )
+                    else {
+                        continue;
+                    };
+                    for plain_submsg in
+                        crate::rtps_messages::overall_structure::Submessages::new(&decoded_bytes)
+                    {
+                        self.dispatch_submessage_secure(
+                            &message_receiver,
+                            &plain_submsg,
+                            was_rtps_protected,
+                            true,
+                            crypto_plugin.as_deref_mut(),
+                            crypto_handles,
+                        );
                     }
-                    RtpsSubmessageReadKind::NackFrag(nack_frag_submessage) => {
-                        for dw in self
-                            .domain_participant
-                            .user_defined_publisher_list
-                            .iter_mut()
-                            .flat_map(|p| p.data_writer_list.iter_mut())
-                        {
-                            dw.transport_writer.on_nack_frag_submessage_received(
-                                nack_frag_submessage,
-                                message_receiver.source_guid_prefix(),
-                            );
-                        }
-                        for dw in self
-                            .domain_participant
-                            .builtin_publisher
-                            .stateful_data_writer_list_mut()
-                        {
-                            dw.transport_writer.on_nack_frag_submessage_received(
-                                nack_frag_submessage,
-                                message_receiver.source_guid_prefix(),
-                            );
-                        }
-                    }
-                    _ => (),
+                }
+                RtpsSubmessageReadKind::SecureBody(_)
+                | RtpsSubmessageReadKind::SecurePostfix(_)
+                | RtpsSubmessageReadKind::SecureRTPSPrefix(_)
+                | RtpsSubmessageReadKind::SecureRTPSPostfix(_) => {}
+                _ => {
+                    self.dispatch_submessage_secure(
+                        &message_receiver,
+                        &submessage,
+                        was_rtps_protected,
+                        false,
+                        crypto_plugin.as_deref_mut(),
+                        crypto_handles,
+                    );
                 }
             }
         }
     }
 
-    fn handle_data_submessage(
+    fn dispatch_submessage_secure<Crypto: Cryptographic>(
+        &mut self,
+        message_receiver: &MessageReceiver<'_>,
+        submessage: &RtpsSubmessageReadKind<'_>,
+        was_rtps_protected: bool,
+        was_submessage_protected: bool,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
+    ) {
+        match submessage {
+            RtpsSubmessageReadKind::Data(data_submessage) => {
+                self.handle_data_submessage_secure(
+                    message_receiver,
+                    data_submessage,
+                    was_rtps_protected,
+                    was_submessage_protected,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
+                );
+            }
+            RtpsSubmessageReadKind::DataFrag(data_frag_submessage) => {
+                self.handle_data_frag_submessage_secure(
+                    message_receiver,
+                    data_frag_submessage,
+                    was_rtps_protected,
+                    was_submessage_protected,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
+                );
+            }
+            RtpsSubmessageReadKind::Gap(gap_submessage) => {
+                self.handle_gap_submessage_secure(
+                    message_receiver,
+                    gap_submessage,
+                    was_rtps_protected,
+                    was_submessage_protected,
+                );
+            }
+            RtpsSubmessageReadKind::Heartbeat(heartbeat_submessage) => {
+                self.handle_heartbeat_submessage_secure(
+                    message_receiver,
+                    heartbeat_submessage,
+                    was_rtps_protected,
+                    was_submessage_protected,
+                );
+            }
+            RtpsSubmessageReadKind::HeartbeatFrag(heartbeat_frag_submessage) => {
+                let participant_config = self
+                    .security_info
+                    .as_ref()
+                    .map(|s| &s.participant_security_config);
+                for dr in self
+                    .domain_participant
+                    .user_defined_subscriber_list
+                    .iter_mut()
+                    .flat_map(|s| s.data_reader_list.iter_mut())
+                {
+                    let reader_eid = dr.transport_reader.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, reader_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = dr
+                        .security_config
+                        .as_ref()
+                        .is_some_and(|c| c.is_submessage_protected);
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    let writer_guid = Guid::new(
+                        message_receiver.source_guid_prefix(),
+                        heartbeat_frag_submessage.writer_id(),
+                    );
+                    if let Some(writer_proxy) =
+                        dr.transport_reader.matched_writer_lookup(writer_guid)
+                    {
+                        if writer_proxy.last_received_heartbeat_frag_count()
+                            < heartbeat_frag_submessage.count()
+                        {
+                            writer_proxy.set_last_received_heartbeat_frag_count(
+                                heartbeat_frag_submessage.count(),
+                            );
+                            writer_proxy.set_must_send_acknacks(true);
+                        }
+                    }
+                }
+                for dr in self
+                    .domain_participant
+                    .builtin_subscriber
+                    .stateful_data_reader_list_mut()
+                {
+                    let reader_eid = dr.transport_reader.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, reader_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = participant_config.is_some_and(|cfg| {
+                        super::crypto_methods::is_builtin_submessage_protected(reader_eid, cfg)
+                    });
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    let writer_guid = Guid::new(
+                        message_receiver.source_guid_prefix(),
+                        heartbeat_frag_submessage.writer_id(),
+                    );
+                    if let Some(writer_proxy) =
+                        dr.transport_reader.matched_writer_lookup(writer_guid)
+                    {
+                        if writer_proxy.last_received_heartbeat_frag_count()
+                            < heartbeat_frag_submessage.count()
+                        {
+                            writer_proxy.set_last_received_heartbeat_frag_count(
+                                heartbeat_frag_submessage.count(),
+                            );
+                            writer_proxy.set_must_send_acknacks(true);
+                        }
+                    }
+                }
+            }
+            RtpsSubmessageReadKind::AckNack(ack_nack_submessage) => {
+                let participant_config = self
+                    .security_info
+                    .as_ref()
+                    .map(|s| &s.participant_security_config);
+                for dw in self
+                    .domain_participant
+                    .user_defined_publisher_list
+                    .iter_mut()
+                    .flat_map(|p| p.data_writer_list.iter_mut())
+                {
+                    let writer_eid = dw.transport_writer.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, writer_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = dw
+                        .security_config
+                        .as_ref()
+                        .is_some_and(|c| c.is_submessage_protected);
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    if dw
+                        .transport_writer
+                        .on_acknack_submessage_received(
+                            ack_nack_submessage,
+                            message_receiver.source_guid_prefix(),
+                        )
+                        .is_some()
+                    {
+                        if let Some(x) = dw.acknowledgement_notification.take() {
+                            x.send(());
+                        }
+
+                        if dw
+                            .transport_writer
+                            .is_change_acknowledged(dw.last_change_sequence_number)
+                        {
+                            for n in dw.wait_for_acknowledgments_notification.drain(..) {
+                                n.send(Ok(()));
+                            }
+                        }
+                        dw.prune_obsolete_changes();
+                    }
+                }
+                for dw in self
+                    .domain_participant
+                    .builtin_publisher
+                    .stateful_data_writer_list_mut()
+                {
+                    let writer_eid = dw.transport_writer.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, writer_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = participant_config.is_some_and(|cfg| {
+                        super::crypto_methods::is_builtin_submessage_protected(writer_eid, cfg)
+                    });
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    dw.transport_writer.on_acknack_submessage_received(
+                        ack_nack_submessage,
+                        message_receiver.source_guid_prefix(),
+                    );
+                }
+            }
+            RtpsSubmessageReadKind::NackFrag(nack_frag_submessage) => {
+                let participant_config = self
+                    .security_info
+                    .as_ref()
+                    .map(|s| &s.participant_security_config);
+                for dw in self
+                    .domain_participant
+                    .user_defined_publisher_list
+                    .iter_mut()
+                    .flat_map(|p| p.data_writer_list.iter_mut())
+                {
+                    let writer_eid = dw.transport_writer.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, writer_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = dw
+                        .security_config
+                        .as_ref()
+                        .is_some_and(|c| c.is_submessage_protected);
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    dw.transport_writer.on_nack_frag_submessage_received(
+                        nack_frag_submessage,
+                        message_receiver.source_guid_prefix(),
+                    );
+                }
+                for dw in self
+                    .domain_participant
+                    .builtin_publisher
+                    .stateful_data_writer_list_mut()
+                {
+                    let writer_eid = dw.transport_writer.guid().entity_id();
+                    if !rtps_protection_ok(participant_config, writer_eid, was_rtps_protected) {
+                        continue;
+                    }
+                    let requires_submsg = participant_config.is_some_and(|cfg| {
+                        super::crypto_methods::is_builtin_submessage_protected(writer_eid, cfg)
+                    });
+                    if requires_submsg && !was_submessage_protected {
+                        continue;
+                    }
+                    dw.transport_writer.on_nack_frag_submessage_received(
+                        nack_frag_submessage,
+                        message_receiver.source_guid_prefix(),
+                    );
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn handle_data_submessage_secure<Crypto: Cryptographic>(
         &mut self,
         message_receiver: &MessageReceiver<'_>,
         data_submessage: &DataSubmessage<'_>,
+        was_rtps_protected: bool,
+        was_submessage_protected: bool,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
+
         if data_submessage.reader_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER
             || (data_submessage.reader_id() == ENTITYID_UNKNOWN
                 && data_submessage.writer_id() == ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER)
         {
-            self.domain_participant
-                .builtin_subscriber
-                .dcps_participant_reader
-                .on_data_submessage(
-                    data_submessage,
-                    message_receiver.source_guid_prefix(),
-                    message_receiver.source_timestamp(),
-                );
+            if was_rtps_protected
+                || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
+            {
+                self.domain_participant
+                    .builtin_subscriber
+                    .dcps_participant_reader
+                    .on_data_submessage(
+                        data_submessage,
+                        message_receiver.source_guid_prefix(),
+                        message_receiver.source_timestamp(),
+                    );
+            }
         }
         if let Some(stateless_reader) = &mut self
             .domain_participant
@@ -1892,7 +2131,84 @@ impl DcpsDomainParticipant {
                     && data_submessage.writer_id()
                         == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER)
             {
-                stateless_reader.on_data_submessage(
+                if was_rtps_protected
+                    || !participant_config.is_some_and(|cfg| cfg.is_rtps_psk_protected)
+                {
+                    stateless_reader.on_data_submessage(
+                        data_submessage,
+                        message_receiver.source_guid_prefix(),
+                        message_receiver.source_timestamp(),
+                    );
+                }
+            }
+        }
+        for dr in self
+            .domain_participant
+            .user_defined_subscriber_list
+            .iter_mut()
+            .flat_map(|s| s.data_reader_list.iter_mut())
+        {
+            let reader_guid = dr.transport_reader.guid();
+            if !was_rtps_protected
+                && participant_config
+                    .is_some_and(|cfg| cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected)
+            {
+                continue;
+            }
+            let (requires_submsg, requires_payload) = dr
+                .security_config
+                .as_ref()
+                .map_or((false, false), |c| {
+                    (c.is_submessage_protected, c.is_payload_protected)
+                });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
+            if requires_payload && !data_submessage.serialized_payload().is_empty() {
+                let remote_writer_guid = Guid::new(
+                    message_receiver.source_guid_prefix(),
+                    data_submessage.writer_id(),
+                );
+                let prev_len = dr.reader.changes.len();
+                dr.reader.on_data_submessage(
+                    data_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
+                if dr.reader.changes.len() > prev_len {
+                    let Some(crypto) = crypto_plugin.as_deref_mut() else {
+                        dr.reader.changes.retain(|c| {
+                            !(c.writer_guid == remote_writer_guid
+                                && c.sequence_number == data_submessage.writer_sn())
+                        });
+                        continue;
+                    };
+                    match super::crypto_methods::decode_payload(
+                        data_submessage.serialized_payload(),
+                        data_submessage.inline_qos().data(),
+                        reader_guid,
+                        remote_writer_guid,
+                        crypto,
+                        crypto_handles,
+                    ) {
+                        Some(plain_payload) => {
+                            if let Some(change) = dr.reader.changes.iter_mut().find(|c| {
+                                c.writer_guid == remote_writer_guid
+                                    && c.sequence_number == data_submessage.writer_sn()
+                            }) {
+                                change.data_value = plain_payload.into();
+                            }
+                        }
+                        None => {
+                            dr.reader.changes.retain(|c| {
+                                !(c.writer_guid == remote_writer_guid
+                                    && c.sequence_number == data_submessage.writer_sn())
+                            });
+                        }
+                    }
+                }
+            } else {
+                dr.reader.on_data_submessage(
                     data_submessage,
                     message_receiver.source_guid_prefix(),
                     message_receiver.source_timestamp(),
@@ -1901,15 +2217,27 @@ impl DcpsDomainParticipant {
         }
         for dr in self
             .domain_participant
-            .user_defined_subscriber_list
-            .iter_mut()
-            .flat_map(|s| s.data_reader_list.iter_mut().map(|dr| &mut dr.reader))
-            .chain(
-                self.domain_participant
-                    .builtin_subscriber
-                    .stateful_data_reader_list_mut(),
-            )
+            .builtin_subscriber
+            .stateful_data_reader_list_mut()
         {
+            let reader_eid = dr.transport_reader.guid().entity_id();
+            let rtps_ok = was_rtps_protected
+                || !participant_config.is_some_and(|cfg| {
+                    if super::crypto_methods::is_bootstrapping_entity(reader_eid) {
+                        cfg.is_rtps_psk_protected
+                    } else {
+                        cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected
+                    }
+                });
+            if !rtps_ok {
+                continue;
+            }
+            let requires_submsg = participant_config.is_some_and(|cfg| {
+                super::crypto_methods::is_builtin_submessage_protected(reader_eid, cfg)
+            });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
             dr.on_data_submessage(
                 data_submessage,
                 message_receiver.source_guid_prefix(),
@@ -1919,22 +2247,75 @@ impl DcpsDomainParticipant {
     }
 
     #[inline]
-    fn handle_gap_submessage(
+    fn handle_gap_submessage_secure(
         &mut self,
         message_receiver: &MessageReceiver<'_>,
         gap_submessage: &GapSubmessage,
+        was_rtps_protected: bool,
+        was_submessage_protected: bool,
     ) {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         for dr in self
             .domain_participant
             .user_defined_subscriber_list
             .iter_mut()
-            .flat_map(|s| s.data_reader_list.iter_mut().map(|dr| &mut dr.reader))
-            .chain(
-                self.domain_participant
-                    .builtin_subscriber
-                    .stateful_data_reader_list_mut(),
-            )
+            .flat_map(|s| s.data_reader_list.iter_mut())
         {
+            let reader_eid = dr.transport_reader.guid().entity_id();
+            if !was_rtps_protected
+                && participant_config
+                    .is_some_and(|cfg| cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected)
+            {
+                continue;
+            }
+            let requires_submsg = dr
+                .security_config
+                .as_ref()
+                .is_some_and(|c| c.is_submessage_protected);
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
+            let writer_guid = Guid::new(
+                message_receiver.source_guid_prefix(),
+                gap_submessage.writer_id(),
+            );
+            if let Some(writer_proxy) = dr.transport_reader.matched_writer_lookup(writer_guid) {
+                let _ = reader_eid;
+                for seq_num in gap_submessage.gap_start()..gap_submessage.gap_list().base() {
+                    writer_proxy.irrelevant_change_set(seq_num)
+                }
+
+                for seq_num in gap_submessage.gap_list().set() {
+                    writer_proxy.irrelevant_change_set(seq_num)
+                }
+            }
+        }
+        for dr in self
+            .domain_participant
+            .builtin_subscriber
+            .stateful_data_reader_list_mut()
+        {
+            let reader_eid = dr.transport_reader.guid().entity_id();
+            let rtps_ok = was_rtps_protected
+                || !participant_config.is_some_and(|cfg| {
+                    if super::crypto_methods::is_bootstrapping_entity(reader_eid) {
+                        cfg.is_rtps_psk_protected
+                    } else {
+                        cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected
+                    }
+                });
+            if !rtps_ok {
+                continue;
+            }
+            let requires_submsg = participant_config.is_some_and(|cfg| {
+                super::crypto_methods::is_builtin_submessage_protected(reader_eid, cfg)
+            });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
             let writer_guid = Guid::new(
                 message_receiver.source_guid_prefix(),
                 gap_submessage.writer_id(),
@@ -1951,17 +2332,36 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn handle_heartbeat_submessage(
+    fn handle_heartbeat_submessage_secure(
         &mut self,
         message_receiver: &MessageReceiver<'_>,
         heartbeat_submessage: &HeartbeatSubmessage,
+        was_rtps_protected: bool,
+        was_submessage_protected: bool,
     ) {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         for s in self
             .domain_participant
             .user_defined_subscriber_list
             .iter_mut()
         {
             for dr in s.data_reader_list.iter_mut() {
+                if !was_rtps_protected
+                    && participant_config
+                        .is_some_and(|cfg| cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected)
+                {
+                    continue;
+                }
+                let requires_submsg = dr
+                    .security_config
+                    .as_ref()
+                    .is_some_and(|c| c.is_submessage_protected);
+                if requires_submsg && !was_submessage_protected {
+                    continue;
+                }
                 let writer_guid = Guid::new(
                     message_receiver.source_guid_prefix(),
                     heartbeat_submessage.writer_id(),
@@ -1992,6 +2392,24 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .stateful_data_reader_list_mut()
         {
+            let reader_eid = dr.transport_reader.guid().entity_id();
+            let rtps_ok = was_rtps_protected
+                || !participant_config.is_some_and(|cfg| {
+                    if super::crypto_methods::is_bootstrapping_entity(reader_eid) {
+                        cfg.is_rtps_psk_protected
+                    } else {
+                        cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected
+                    }
+                });
+            if !rtps_ok {
+                continue;
+            }
+            let requires_submsg = participant_config.is_some_and(|cfg| {
+                super::crypto_methods::is_builtin_submessage_protected(reader_eid, cfg)
+            });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
             let writer_guid = Guid::new(
                 message_receiver.source_guid_prefix(),
                 heartbeat_submessage.writer_id(),
@@ -2011,22 +2429,126 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn handle_data_frag_submessage(
+    fn handle_data_frag_submessage_secure<Crypto: Cryptographic>(
         &mut self,
         message_receiver: &MessageReceiver<'_>,
         data_frag_submessage: &DataFragSubmessage,
+        was_rtps_protected: bool,
+        was_submessage_protected: bool,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         for dr in self
             .domain_participant
             .user_defined_subscriber_list
             .iter_mut()
-            .flat_map(|s| s.data_reader_list.iter_mut().map(|dr| &mut dr.reader))
-            .chain(
-                self.domain_participant
-                    .builtin_subscriber
-                    .stateful_data_reader_list_mut(),
-            )
+            .flat_map(|s| s.data_reader_list.iter_mut())
         {
+            let reader_guid = dr.transport_reader.guid();
+            if !was_rtps_protected
+                && participant_config
+                    .is_some_and(|cfg| cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected)
+            {
+                continue;
+            }
+            let (requires_submsg, requires_payload) = dr
+                .security_config
+                .as_ref()
+                .map_or((false, false), |c| {
+                    (c.is_submessage_protected, c.is_payload_protected)
+                });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
+            if requires_payload {
+                let remote_writer_guid = Guid::new(
+                    message_receiver.source_guid_prefix(),
+                    data_frag_submessage.writer_id(),
+                );
+                let seq_num = data_frag_submessage.writer_sn();
+                let first_frag_inline_qos = if data_frag_submessage.fragment_starting_num() == 1 {
+                    Some(data_frag_submessage.inline_qos().data().to_vec())
+                } else {
+                    dr.transport_reader
+                        .matched_writer(remote_writer_guid)
+                        .and_then(|wp| {
+                            wp.frag_buffer()
+                                .iter()
+                                .find(|f| f.writer_sn() == seq_num && f.fragment_starting_num() == 1)
+                                .map(|f| f.inline_qos().data().to_vec())
+                        })
+                };
+                let prev_len = dr.reader.changes.len();
+                dr.reader.on_data_frag_submessage(
+                    data_frag_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
+                if dr.reader.changes.len() > prev_len {
+                    let Some(change_pos) = dr.reader.changes.iter().position(|c| {
+                        c.writer_guid == remote_writer_guid && c.sequence_number == seq_num
+                    }) else {
+                        continue;
+                    };
+                    if dr.reader.changes[change_pos].data_value.is_empty() {
+                        continue;
+                    }
+                    let Some(crypto) = crypto_plugin.as_deref_mut() else {
+                        dr.reader.changes.remove(change_pos);
+                        continue;
+                    };
+                    let qos_slice = first_frag_inline_qos.as_deref().unwrap_or(&[]);
+                    match super::crypto_methods::decode_payload(
+                        dr.reader.changes[change_pos].data_value.as_ref(),
+                        qos_slice,
+                        reader_guid,
+                        remote_writer_guid,
+                        crypto,
+                        crypto_handles,
+                    ) {
+                        Some(plain_payload) => {
+                            dr.reader.changes[change_pos].data_value = plain_payload.into();
+                        }
+                        None => {
+                            dr.reader.changes.remove(change_pos);
+                        }
+                    }
+                }
+            } else {
+                dr.reader.on_data_frag_submessage(
+                    data_frag_submessage,
+                    message_receiver.source_guid_prefix(),
+                    message_receiver.source_timestamp(),
+                );
+            }
+        }
+        for dr in self
+            .domain_participant
+            .builtin_subscriber
+            .stateful_data_reader_list_mut()
+        {
+            let reader_eid = dr.transport_reader.guid().entity_id();
+            let rtps_ok = was_rtps_protected
+                || !participant_config.is_some_and(|cfg| {
+                    if super::crypto_methods::is_bootstrapping_entity(reader_eid) {
+                        cfg.is_rtps_psk_protected
+                    } else {
+                        cfg.is_rtps_axk_protected || cfg.is_rtps_psk_protected
+                    }
+                });
+            if !rtps_ok {
+                continue;
+            }
+            let requires_submsg = participant_config.is_some_and(|cfg| {
+                super::crypto_methods::is_builtin_submessage_protected(reader_eid, cfg)
+            });
+            if requires_submsg && !was_submessage_protected {
+                continue;
+            }
             dr.on_data_frag_submessage(
                 data_frag_submessage,
                 message_receiver.source_guid_prefix(),
@@ -3175,6 +3697,24 @@ pub(crate) fn write_stateful_reader_messages_secure<Crypto: Cryptographic>(
                 );
             }
         }
+    }
+}
+
+fn rtps_protection_ok(
+    participant_config: Option<&ParticipantSecurityConfig>,
+    entity_id: crate::transport::types::EntityId,
+    was_rtps_protected: bool,
+) -> bool {
+    if was_rtps_protected {
+        return true;
+    }
+    let Some(cfg) = participant_config else {
+        return true;
+    };
+    if super::crypto_methods::is_bootstrapping_entity(entity_id) {
+        !cfg.is_rtps_psk_protected
+    } else {
+        !cfg.is_rtps_axk_protected && !cfg.is_rtps_psk_protected
     }
 }
 

@@ -386,6 +386,12 @@ impl<'a> Submessages<'a> {
         self.data
     }
 
+    /// Advances the iterator past `count` raw bytes.
+    pub fn skip_bytes(&mut self, count: usize) {
+        let skip = count.min(self.data.len());
+        self.data = &self.data[skip..];
+    }
+
     /// Parses and returns the next submessage along with its exact raw byte span
     /// (including its 4-byte submessage header).
     pub fn next_with_raw(&mut self) -> Option<(RtpsSubmessageReadKind<'a>, &'a [u8])> {

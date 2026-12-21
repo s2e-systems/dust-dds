@@ -1707,3 +1707,159 @@ pub(crate) fn encode_rtps_message_if_needed<Crypto: Cryptographic>(
         }
     }
 }
+
+/// Decodes an incoming RTPS message if its first submessage is `SRTPS_PREFIX` (0x33) (§9.5.1.10.5, §9.8.11).
+///
+/// Returns:
+/// - `Ok(Some(plain_rtps_message))` if `SRTPS_PREFIX` was present and decoding succeeded.
+/// - `Ok(None)` if the message did not start with `SRTPS_PREFIX` (unprotected RTPS message).
+/// - `Err(())` if `SRTPS_PREFIX` was present but decoding failed or required handles were missing.
+pub(crate) fn decode_rtps_message_if_protected<Crypto: Cryptographic>(
+    data_message: &[u8],
+    source_guid_prefix: GuidPrefix,
+    pre_shared_key_flag: bool,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Result<Option<Vec<u8>>, ()> {
+    let Some(local_participant_handle) = crypto_handles.local_participant.as_ref() else {
+        tracing::warn!(?source_guid_prefix, "Missing local participant crypto handle for RTPS decoding");
+        return Err(());
+    };
+    let remote_participant_handle = crypto_handles
+        .remote_participant_handle(source_guid_prefix)
+        .or(if pre_shared_key_flag {
+            Some(local_participant_handle)
+        } else {
+            None
+        });
+    let Some(remote_participant_handle) = remote_participant_handle else {
+        tracing::warn!(?source_guid_prefix, "Missing remote participant crypto handle for RTPS decoding");
+        return Err(());
+    };
+
+    let mut plain_buf = alloc::vec![0u8; data_message.len() + CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.decode_rtps_message(
+        data_message,
+        local_participant_handle,
+        remote_participant_handle,
+        &mut plain_buf,
+    ) {
+        Ok(plain_len) => {
+            plain_buf.truncate(plain_len);
+            Ok(Some(plain_buf))
+        }
+        Err(err) => {
+            tracing::warn!(?source_guid_prefix, ?err, "decode_rtps_message failed");
+            Err(())
+        }
+    }
+}
+
+/// Preprocesses and decodes a `[SEC_PREFIX, middle, optional SEC_POSTFIX]` secure submessage group
+/// (§9.5.1.10.6–8, §9.8.11).
+/// Returns the decoded plain submessage bytes, or `None` if decoding failed or category is ignored.
+pub(crate) fn decode_secure_submessage_group<Crypto: Cryptographic>(
+    raw_group: &[u8],
+    source_guid_prefix: GuidPrefix,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Option<Vec<u8>> {
+    let local_participant_handle = crypto_handles.local_participant.as_ref()?;
+    let remote_participant_handle = crypto_handles.remote_participant_handle(source_guid_prefix)?;
+
+    let preprocessed = match crypto_plugin.preprocess_secure_submsg(
+        raw_group,
+        local_participant_handle,
+        remote_participant_handle,
+    ) {
+        Ok(out) => out,
+        Err(err) => {
+            tracing::warn!(?source_guid_prefix, ?err, "preprocess_secure_submsg failed");
+            return None;
+        }
+    };
+
+    let mut plain_buf = alloc::vec![0u8; raw_group.len() + CRYPTO_OVERHEAD_MARGIN];
+    match preprocessed.secure_submessage_category {
+        crate::security::types::SecureSubmessageCategory::DatawriterSubmessage => {
+            match crypto_plugin.decode_datawriter_submessage(
+                raw_group,
+                &preprocessed.datareader_crypto,
+                &preprocessed.datawriter_crypto,
+                &mut plain_buf,
+            ) {
+                Ok(plain_len) => {
+                    plain_buf.truncate(plain_len);
+                    Some(plain_buf)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        ?source_guid_prefix,
+                        ?err,
+                        "decode_datawriter_submessage failed"
+                    );
+                    None
+                }
+            }
+        }
+        crate::security::types::SecureSubmessageCategory::DatareaderSubmessage => {
+            match crypto_plugin.decode_datareader_submessage(
+                raw_group,
+                &preprocessed.datawriter_crypto,
+                &preprocessed.datareader_crypto,
+                &mut plain_buf,
+            ) {
+                Ok(plain_len) => {
+                    plain_buf.truncate(plain_len);
+                    Some(plain_buf)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        ?source_guid_prefix,
+                        ?err,
+                        "decode_datareader_submessage failed"
+                    );
+                    None
+                }
+            }
+        }
+        crate::security::types::SecureSubmessageCategory::InfoSubmessage => None,
+    }
+}
+
+/// Decodes a `CryptoContent` serialized payload using borrowed `inline_qos` bytes (§9.5.1.10.9).
+/// Returns the decoded plain payload bytes, or `None` on missing handle or `SecurityException`.
+pub(crate) fn decode_payload<Crypto: Cryptographic>(
+    encoded_payload: &[u8],
+    inline_qos: &[u8],
+    local_reader_guid: Guid,
+    remote_writer_guid: Guid,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Option<Vec<u8>> {
+    let reader_handle = crypto_handles.local_datareader_handle(local_reader_guid)?;
+    let writer_handle =
+        crypto_handles.remote_datawriter_handle(local_reader_guid, remote_writer_guid)?;
+    let mut plain_buf = alloc::vec![0u8; encoded_payload.len() + CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.decode_serialized_payload(
+        encoded_payload,
+        inline_qos,
+        reader_handle,
+        writer_handle,
+        &mut plain_buf,
+    ) {
+        Ok(plain_len) => {
+            plain_buf.truncate(plain_len);
+            Some(plain_buf)
+        }
+        Err(err) => {
+            tracing::warn!(
+                ?local_reader_guid,
+                ?remote_writer_guid,
+                ?err,
+                "decode_serialized_payload failed"
+            );
+            None
+        }
+    }
+}
