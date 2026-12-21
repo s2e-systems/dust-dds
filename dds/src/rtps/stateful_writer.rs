@@ -176,9 +176,9 @@ impl RtpsStatefulWriter {
             {
                 reader_proxy.set_last_received_nack_frag_count(nackfrag_submessage.count());
                 let change_seq_num = nackfrag_submessage.writer_sn();
-                let frag_iter =
-                    core::iter::once(nackfrag_submessage.fragment_number_state().base())
-                        .chain(nackfrag_submessage.fragment_number_state().set());
+                // The base is a lower bound, not a member: only the bitmap says which
+                // fragments are requested (RTPS 2.5 §8.3.5.7).
+                let frag_iter = nackfrag_submessage.fragment_number_state().set();
                 reader_proxy.requested_fragments_set(change_seq_num, frag_iter);
             }
         }

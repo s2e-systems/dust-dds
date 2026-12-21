@@ -10,7 +10,7 @@ use crate::{
     },
     transport::types::{EntityId, Guid, Locator},
 };
-use alloc::vec::Vec;
+use alloc::{collections::BTreeSet, vec::Vec};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct HeartbeatMachine {
@@ -104,7 +104,7 @@ pub struct RtpsReaderProxy {
     highest_sent_seq_num: SequenceNumber,
     highest_acked_seq_num: SequenceNumber,
     requested_changes: Vec<SequenceNumber>,
-    requested_fragments: Vec<(SequenceNumber, FragmentNumber)>,
+    requested_fragments: BTreeSet<(SequenceNumber, FragmentNumber)>,
     expects_inline_qos: bool,
     is_active: bool,
     last_received_acknack_count: Count,
@@ -140,7 +140,7 @@ impl RtpsReaderProxy {
             highest_sent_seq_num,
             highest_acked_seq_num: first_relevant_sample_seq_num.saturating_sub(1).max(0),
             requested_changes: Vec::new(),
-            requested_fragments: Vec::new(),
+            requested_fragments: BTreeSet::new(),
             expects_inline_qos,
             is_active,
             last_received_acknack_count: 0,
@@ -244,16 +244,10 @@ impl RtpsReaderProxy {
     }
 
     pub fn next_requested_fragment(&mut self) -> Option<(SequenceNumber, FragmentNumber)> {
-        let next_requested_fragment = self.requested_fragments.iter().min().copied();
-
-        if let Some(next_frag) = &next_requested_fragment {
-            self.requested_fragments.retain(|frag| frag != next_frag);
-        }
-
-        next_requested_fragment
+        self.requested_fragments.pop_first()
     }
 
-    pub fn requested_fragments(&self) -> &[(SequenceNumber, FragmentNumber)] {
+    pub fn requested_fragments(&self) -> &BTreeSet<(SequenceNumber, FragmentNumber)> {
         &self.requested_fragments
     }
 
@@ -267,11 +261,8 @@ impl RtpsReaderProxy {
         seq_num: SequenceNumber,
         req_frag_num_set: impl Iterator<Item = FragmentNumber>,
     ) {
-        for frag_num in req_frag_num_set {
-            if !self.requested_fragments.contains(&(seq_num, frag_num)) {
-                self.requested_fragments.push((seq_num, frag_num));
-            }
-        }
+        self.requested_fragments
+            .extend(req_frag_num_set.map(|frag_num| (seq_num, frag_num)));
     }
 
     pub fn unacked_changes(&self, highest_available_seq_num: Option<SequenceNumber>) -> bool {

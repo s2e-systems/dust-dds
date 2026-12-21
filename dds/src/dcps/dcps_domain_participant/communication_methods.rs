@@ -1,4 +1,4 @@
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use tracing::info;
 
 use crate::{
@@ -3656,72 +3656,51 @@ pub(crate) fn write_stateful_reader_messages_secure<Crypto: Cryptographic>(
                 writer_proxy.acknack_count(),
             );
 
-            let missing_change_fragments_seq_num = writer_proxy
+            // One NACK_FRAG per partly received change in the window, each with its own
+            // count: the writer ignores a NACK_FRAG whose count isn't above the last one.
+            // Asking only for the first such change left the others waiting a HEARTBEAT
+            // round trip each, and throughput collapsed with small fragments.
+            let fragment_requests: Vec<(i64, FragmentNumberSet)> = writer_proxy
                 .missing_changes()
                 .take_while(|&sn| sn < window_end)
-                .find(|s| {
-                    writer_proxy
-                        .frag_buffer()
-                        .iter()
-                        .any(|x| &x.writer_sn() == s)
-                });
+                .filter_map(|sn| {
+                    let mut missing = writer_proxy.missing_fragments(sn).peekable();
+                    let base = *missing.peek()?;
+                    Some((sn, FragmentNumberSet::new(base, missing)))
+                })
+                .collect();
+            let nack_frag_submessages: Vec<NackFragSubmessage> = fragment_requests
+                .into_iter()
+                .map(|(writer_sn, fragment_number_state)| {
+                    writer_proxy.increment_nack_frag_count();
+                    NackFragSubmessage::new(
+                        reader_guid.entity_id(),
+                        remote_writer_guid.entity_id(),
+                        writer_sn,
+                        fragment_number_state,
+                        writer_proxy.nack_frag_count(),
+                    )
+                })
+                .collect();
 
-            if let Some(missing_change_fragments_seq_num) = missing_change_fragments_seq_num {
-                let frag = writer_proxy
-                    .frag_buffer()
+            let mut submessages: Vec<&(dyn Submessage + Send)> = vec![&acknack_submessage];
+            submessages.extend(
+                nack_frag_submessages
                     .iter()
-                    .find(|x| x.writer_sn() == missing_change_fragments_seq_num)
-                    .expect("Must exist");
-                let total_fragments_expected =
-                    frag.data_size().div_ceil(frag.fragment_size() as u32);
-                let mut missing_fragments_iter = (1..=total_fragments_expected)
-                    .filter(|frag_num| {
-                        !writer_proxy.frag_buffer().iter().any(|f| {
-                            f.writer_sn() == missing_change_fragments_seq_num
-                                && &f.fragment_starting_num() == frag_num
-                        })
-                    })
-                    .peekable();
-
-                let base = *missing_fragments_iter
-                    .peek()
-                    .expect("At least a fragment must be missing");
-                let fragment_number_state = FragmentNumberSet::new(base, missing_fragments_iter);
-                writer_proxy.increment_nack_frag_count();
-                let nack_frag_submessage = NackFragSubmessage::new(
-                    reader_guid.entity_id(),
-                    remote_writer_guid.entity_id(),
-                    missing_change_fragments_seq_num,
-                    fragment_number_state,
-                    writer_proxy.nack_frag_count(),
-                );
-
-                send_reader_submessages_secure(
-                    reader_guid,
-                    remote_writer_guid,
-                    writer_proxy.unicast_locator_list(),
-                    &[&info_dst_submessage],
-                    &[&acknack_submessage, &nack_frag_submessage],
-                    is_submessage_protected,
-                    transport_participant,
-                    crypto_plugin.as_deref_mut(),
-                    crypto_handles,
-                    participant_security_config,
-                );
-            } else {
-                send_reader_submessages_secure(
-                    reader_guid,
-                    remote_writer_guid,
-                    writer_proxy.unicast_locator_list(),
-                    &[&info_dst_submessage],
-                    &[&acknack_submessage],
-                    is_submessage_protected,
-                    transport_participant,
-                    crypto_plugin.as_deref_mut(),
-                    crypto_handles,
-                    participant_security_config,
-                );
-            }
+                    .map(|s| s as &(dyn Submessage + Send)),
+            );
+            send_reader_submessages_secure(
+                reader_guid,
+                remote_writer_guid,
+                writer_proxy.unicast_locator_list(),
+                &[&info_dst_submessage],
+                &submessages,
+                is_submessage_protected,
+                transport_participant,
+                crypto_plugin.as_deref_mut(),
+                crypto_handles,
+                participant_security_config,
+            );
         }
     }
 }
@@ -3996,6 +3975,8 @@ mod tests {
         Data,
         Gap,
         Heartbeat,
+        /// The change, the requested fragments and the count.
+        NackFrag(i64, Vec<u32>, i32),
         Other,
     }
 
@@ -4019,6 +4000,11 @@ mod tests {
                     RtpsSubmessageReadKind::Data(_) => RecordedSubmessage::Data,
                     RtpsSubmessageReadKind::Gap(_) => RecordedSubmessage::Gap,
                     RtpsSubmessageReadKind::Heartbeat(_) => RecordedSubmessage::Heartbeat,
+                    RtpsSubmessageReadKind::NackFrag(n) => RecordedSubmessage::NackFrag(
+                        n.writer_sn(),
+                        n.fragment_number_state().set().collect(),
+                        n.count(),
+                    ),
                     _ => RecordedSubmessage::Other,
                 };
                 self.submessages.lock().unwrap().push(rec);
@@ -4230,5 +4216,76 @@ mod tests {
         let mut later = MockTransport::default();
         write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut later);
         assert_eq!(count(&later.sent(), RecordedSubmessage::Data), 0);
+    }
+
+    fn data_frag(writer_sn: i64, start: u32, count: u16) -> DataFragSubmessage {
+        use crate::rtps_messages::{
+            overall_structure::Endianness, submessage_elements::SerializedDataFragment,
+        };
+        let payload = [7u8; 300];
+        let range = (start as usize - 1) * 100..(start as usize - 1 + count as usize) * 100;
+        DataFragSubmessage::new(
+            Endianness::LittleEndian,
+            false,
+            false,
+            false,
+            READER_ID,
+            WRITER_ID,
+            writer_sn,
+            start,
+            count,
+            100,
+            300,
+            alloc::sync::Arc::from([]),
+            SerializedDataFragment::from(&payload[range]),
+        )
+    }
+
+    #[test]
+    fn every_partly_received_change_gets_a_nack_frag() {
+        use crate::{infrastructure::qos::DataReaderQos, rtps::types::WriterProxy};
+        let mut reader = DataReaderEntity::new(
+            InstanceHandle::new([2; 16]),
+            DataReaderQos::default(),
+            "topic".into(),
+            RtpsStatefulReader::new(
+                Guid::new(READER_GUID_PREFIX, READER_ID),
+                ReliabilityKind::Reliable,
+            ),
+        );
+        let _ = reader.transport_reader.add_matched_writer(&WriterProxy {
+            remote_writer_guid: Guid::new([1; 12], WRITER_ID),
+            remote_group_entity_id: ENTITYID_UNKNOWN,
+            reliability_kind: ReliabilityKind::Reliable,
+            durability_kind: DurabilityKind::Volatile,
+            unicast_locator_list: vec![],
+            multicast_locator_list: vec![],
+        });
+        let proxy = &mut reader.transport_reader.matched_writers_mut()[0];
+        // Three changes of three 100-byte fragments each.
+        proxy.push_data_frag(data_frag(1, 1, 1));
+        proxy.push_data_frag(data_frag(1, 3, 1));
+        proxy.push_data_frag(data_frag(2, 2, 1));
+        // One DATA_FRAG carrying fragments 1 and 2.
+        proxy.push_data_frag(data_frag(3, 1, 2));
+        proxy.missing_changes_update(4);
+        proxy.set_must_send_acknacks(true);
+
+        let mut transport = MockTransport::default();
+        write_stateful_reader_messages(&mut reader, &mut transport);
+
+        let nack_frags: Vec<_> = transport
+            .sent()
+            .into_iter()
+            .filter(|s| matches!(s, RecordedSubmessage::NackFrag(..)))
+            .collect();
+        assert_eq!(
+            nack_frags,
+            [
+                RecordedSubmessage::NackFrag(1, vec![2], 1),
+                RecordedSubmessage::NackFrag(2, vec![1, 3], 2),
+                RecordedSubmessage::NackFrag(3, vec![3], 3),
+            ]
+        );
     }
 }
