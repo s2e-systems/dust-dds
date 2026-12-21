@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 
 use crate::{
     builtin_topics::{
@@ -352,9 +352,13 @@ impl DcpsDomainParticipant {
         self,
         transport_participant,
         access_control_plugin,
-        permissions_handle
+        permissions_handle,
+        remote_handles
     ))]
-    pub fn set_data_reader_qos<Access: AccessControl>(
+    pub fn set_data_reader_qos<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: AccessControl,
+    >(
         &mut self,
         subscriber_handle: &InstanceHandle,
         data_reader_handle: &InstanceHandle,
@@ -362,8 +366,9 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
-        access_control_plugin: Option<&mut Access>,
+        mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> DdsResult<()> {
         let domain_id = self.domain_participant.domain_id;
         let Some(subscriber) = self
@@ -392,7 +397,9 @@ impl DcpsDomainParticipant {
             data_reader.qos.check_immutability(&qos)?
         }
 
-        if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+        if let (Some(ac), Some(perm_handle)) =
+            (access_control_plugin.as_deref_mut(), permissions_handle)
+        {
             let actual_topic_name = self
                 .domain_participant
                 .content_filtered_topic_list
@@ -421,6 +428,123 @@ impl DcpsDomainParticipant {
                 enable_type_information,
                 transport_participant,
             );
+            if let (Some(ac), Some(local_perm)) = (access_control_plugin, permissions_handle) {
+                let local_prefix = crate::transport::types::Guid::from(<[u8; 16]>::from(
+                    self.domain_participant.instance_handle,
+                ))
+                .prefix();
+                let participant_instance_handle = self.domain_participant.instance_handle;
+                let content_filtered_topic_list =
+                    &self.domain_participant.content_filtered_topic_list;
+                let locally_created_topic_list =
+                    &self.domain_participant.locally_created_topic_list;
+                if let Some(subscriber) = self
+                    .domain_participant
+                    .user_defined_subscriber_list
+                    .iter_mut()
+                    .find(|x| &x.subscriber_entity.instance_handle == subscriber_handle)
+                {
+                    let subscriber_qos = subscriber.subscriber_entity.qos.clone();
+                    if let Some(data_reader) = subscriber
+                        .data_reader_list
+                        .iter_mut()
+                        .find(|x| &x.instance_handle == data_reader_handle)
+                    {
+                        let actual_topic_name = content_filtered_topic_list
+                            .iter()
+                            .find(|x| x.topic_name == data_reader.topic_name)
+                            .map(|x| x.related_topic_name.clone())
+                            .unwrap_or_else(|| data_reader.topic_name.clone());
+                        let topic = locally_created_topic_list
+                            .iter()
+                            .find(|t| t.topic_name == actual_topic_name);
+                        let is_write_protected = data_reader
+                            .security_config
+                            .as_ref()
+                            .map(|c| c.parent.is_write_protected)
+                            .or_else(|| {
+                                topic
+                                    .and_then(|t| t.security_config.as_ref())
+                                    .map(|c| c.is_write_protected)
+                            })
+                            .unwrap_or(false);
+                        if is_write_protected {
+                            if let Some(topic) = topic {
+                                let local_sub =
+                                    crate::builtin_topics::SubscriptionBuiltinTopicData {
+                                        key: crate::builtin_topics::BuiltInTopicKey {
+                                            value: data_reader.transport_reader.guid().into(),
+                                        },
+                                        participant_key: crate::builtin_topics::BuiltInTopicKey {
+                                            value: participant_instance_handle.into(),
+                                        },
+                                        topic_name: String::from(topic.topic_name.as_ref()).into(),
+                                        type_name: String::from(topic.type_name.as_ref()).into(),
+                                        type_information: None,
+                                        durability: data_reader.qos.durability.clone(),
+                                        deadline: data_reader.qos.deadline.clone(),
+                                        latency_budget: data_reader.qos.latency_budget.clone(),
+                                        liveliness: data_reader.qos.liveliness.clone(),
+                                        reliability: data_reader.qos.reliability.clone(),
+                                        ownership: data_reader.qos.ownership.clone(),
+                                        destination_order: data_reader
+                                            .qos
+                                            .destination_order
+                                            .clone(),
+                                        user_data: data_reader.qos.user_data.clone(),
+                                        time_based_filter: data_reader
+                                            .qos
+                                            .time_based_filter
+                                            .clone(),
+                                        presentation: subscriber_qos.presentation.clone(),
+                                        partition: subscriber_qos.partition.clone(),
+                                        topic_data: topic.qos.topic_data.clone(),
+                                        group_data: subscriber_qos.group_data.clone(),
+                                        representation: data_reader.qos.representation.clone(),
+                                        type_consistency: data_reader.qos.type_consistency.clone(),
+                                        protection_info: data_reader
+                                            .security_config
+                                            .as_ref()
+                                            .map(Into::into)
+                                            .unwrap_or_default(),
+                                        symmetric_cipher: data_reader
+                                            .security_config
+                                            .as_ref()
+                                            .map(|c| c.algorithm_info.symmetric_cipher)
+                                            .unwrap_or_default(),
+                                    };
+                                let mut to_unmatch = alloc::vec::Vec::new();
+                                for pub_data in &data_reader.matched_publication_list {
+                                    let remote_guid =
+                                        crate::transport::types::Guid::from(pub_data.key().value);
+                                    if remote_guid.prefix() == local_prefix {
+                                        continue;
+                                    }
+                                    let allowed = remote_handles
+                                        .iter()
+                                        .find(|r| r.guid_prefix == remote_guid.prefix())
+                                        .and_then(|r| r.remote_permissions_handle.as_ref())
+                                        .is_some_and(|remote_perm| {
+                                            ac.check_local_datareader_match(
+                                                local_perm,
+                                                remote_perm,
+                                                &local_sub,
+                                                pub_data,
+                                            )
+                                            .is_ok()
+                                        });
+                                    if !allowed {
+                                        to_unmatch.push(InstanceHandle::new(pub_data.key().value));
+                                    }
+                                }
+                                for handle in to_unmatch {
+                                    data_reader.remove_matched_publication(&handle, now);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -531,14 +655,27 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn enable_data_reader(
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(skip(
+        self,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle,
+        remote_handles
+    ))]
+    pub fn enable_data_reader<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: AccessControl,
+    >(
         &mut self,
         subscriber_handle: &InstanceHandle,
         data_reader_handle: &InstanceHandle,
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> DdsResult<()> {
         let Some(subscriber) = self
             .domain_participant
@@ -565,7 +702,12 @@ impl DcpsDomainParticipant {
                 enable_type_information,
                 transport_participant,
             );
-            self.process_discovered_writers(now);
+            self.process_discovered_writers(
+                now,
+                access_control_plugin,
+                permissions_handle,
+                remote_handles,
+            );
         }
         Ok(())
     }

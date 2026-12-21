@@ -49,6 +49,7 @@ pub struct UserDefinedDataWriter {
     pub wait_for_acknowledgments_notification: Vec<OneshotSender<DdsResult<()>>>,
     pub pending_write_sample: Option<PendingWriteSample>,
     pub security_config: Option<EndpointSecurityConfig>,
+    pub matched_subscription_relay_only: Vec<(InstanceHandle, bool)>,
 }
 
 impl Deref for UserDefinedDataWriter {
@@ -95,6 +96,24 @@ impl UserDefinedDataWriter {
             wait_for_acknowledgments_notification: Vec::new(),
             pending_write_sample: None,
             security_config,
+            matched_subscription_relay_only: Vec::new(),
+        }
+    }
+
+    pub fn set_matched_subscription_relay_only(
+        &mut self,
+        subscription_handle: InstanceHandle,
+        relay_only: bool,
+    ) {
+        if let Some(entry) = self
+            .matched_subscription_relay_only
+            .iter_mut()
+            .find(|(h, _)| *h == subscription_handle)
+        {
+            entry.1 = relay_only;
+        } else {
+            self.matched_subscription_relay_only
+                .push((subscription_handle, relay_only));
         }
     }
 
@@ -107,6 +126,8 @@ impl UserDefinedDataWriter {
             return;
         };
         self.matched_subscription_list.remove(i);
+        self.matched_subscription_relay_only
+            .retain(|(h, _)| h != subscription_handle);
         self.writer
             .transport_writer
             .delete_matched_reader((*subscription_handle.as_ref()).into());
@@ -136,6 +157,8 @@ impl UserDefinedDataWriter {
         if removed_count == 0 {
             return;
         }
+        self.matched_subscription_relay_only
+            .retain(|(h, _)| h.as_ref()[..12] != prefix);
 
         self.publication_matched_status.current_count = self.matched_subscription_list.len() as i32;
         self.publication_matched_status.current_count_change -= removed_count;

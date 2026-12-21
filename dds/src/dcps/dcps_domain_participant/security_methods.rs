@@ -1,6 +1,10 @@
 use alloc::{vec, vec::Vec};
 
 use crate::{
+    builtin_topics::{
+        ParticipantBuiltinTopicData, PublicationBuiltinTopicData, SubscriptionBuiltinTopicData,
+        TopicBuiltinTopicData,
+    },
     dcps::{
         builtin_topics::{MessageIdentity, ParticipantGenericMessage},
         dcps_domain_participant::participant_entity::{
@@ -8,17 +12,25 @@ use crate::{
         },
     },
     infrastructure::{
+        domain::DomainId,
         instance::InstanceHandle,
         time::{Duration, Time},
     },
+    rtps::types::ChangeKind,
     security::{
         builtin_constants::{
             ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER,
             ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER, GMCLASSID_SECURITY_AUTH_HANDSHAKE,
             GMCLASSID_SECURITY_AUTH_REQUEST,
         },
-        plugins::authentication::{Authentication, ValidationResult},
-        types::{AuthRequestMessageToken, DataHolder, HandshakeMessageToken},
+        plugins::{
+            access_control::AccessControl,
+            authentication::{Authentication, ValidationResult},
+        },
+        types::{
+            AuthRequestMessageToken, AuthenticatedPeerCredentialToken, DataHolder,
+            HandshakeMessageToken,
+        },
     },
     transport::{
         interface::RtpsParticipant,
@@ -33,18 +45,19 @@ use crate::{
 const AUTH_RETRY_INTERVAL: Duration = Duration::new(0, 500_000_000);
 const MAX_AUTH_RETRIES: u32 = 5;
 
-/// Per-remote-participant opaque authentication handles owned by the participant task.
-pub struct RemoteParticipantSecurityHandles<Auth: Authentication> {
+/// Per-remote-participant opaque security handles owned by the participant task.
+pub struct RemoteParticipantSecurityHandles<Auth: Authentication, Access: AccessControl> {
     pub guid_prefix: GuidPrefix,
     pub remote_identity_handle: Option<Auth::IdentityHandle>,
     pub handshake_handle: Option<Auth::HandshakeHandle>,
     pub shared_secret_handle: Option<Auth::SharedSecretHandle>,
+    pub remote_permissions_handle: Option<Access::PermissionsHandle>,
 }
 
-fn remote_handles_mut<Auth: Authentication>(
-    remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+fn remote_handles_mut<Auth: Authentication, Access: AccessControl>(
+    remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     prefix: GuidPrefix,
-) -> &mut RemoteParticipantSecurityHandles<Auth> {
+) -> &mut RemoteParticipantSecurityHandles<Auth, Access> {
     if let Some(pos) = remote_handles.iter().position(|r| r.guid_prefix == prefix) {
         &mut remote_handles[pos]
     } else {
@@ -53,16 +66,196 @@ fn remote_handles_mut<Auth: Authentication>(
             remote_identity_handle: None,
             handshake_handle: None,
             shared_secret_handle: None,
+            remote_permissions_handle: None,
         });
         remote_handles.last_mut().unwrap()
     }
 }
 
-fn remove_remote_handles<Auth: Authentication>(
-    remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+pub(crate) fn remove_remote_handles<Auth: Authentication, Access: AccessControl>(
+    remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     prefix: GuidPrefix,
 ) {
     remote_handles.retain(|r| r.guid_prefix != prefix);
+}
+
+/// Checks AccessControl permissions before matching a local `DataWriter` with a
+/// discovered remote `DataReader` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.11, 9.4.2.9.13).
+/// Returns `Some(relay_only)` if matching is allowed, or `None` if denied.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datareader_access<Auth: Authentication, Access: AccessControl>(
+    local_prefix: GuidPrefix,
+    domain_id: DomainId,
+    security_enabled: bool,
+    is_read_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    remote_reader_guid: Guid,
+    local_publication_data: &PublicationBuiltinTopicData,
+    remote_subscription_data: &SubscriptionBuiltinTopicData,
+    access_control_plugin: Option<&mut Access>,
+    local_permissions_handle: Option<&Access::PermissionsHandle>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> Option<bool> {
+    if !security_enabled || remote_reader_guid.prefix() == local_prefix {
+        return Some(false);
+    }
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == remote_reader_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return if is_read_protected { None } else { Some(false) };
+    }
+    if !is_read_protected {
+        return Some(false);
+    }
+    let Some(access_control) = access_control_plugin else {
+        return Some(false);
+    };
+    let remote_perm = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == remote_reader_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())?;
+    let out = access_control
+        .check_remote_datareader(remote_perm, domain_id, remote_subscription_data)
+        .ok()?;
+    if let Some(local_perm) = local_permissions_handle {
+        access_control
+            .check_local_datawriter_match(
+                local_perm,
+                remote_perm,
+                local_publication_data,
+                remote_subscription_data,
+            )
+            .ok()?;
+    }
+    Some(out.relay_only)
+}
+
+/// Checks AccessControl permissions before matching a local `DataReader` with a
+/// discovered remote `DataWriter` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.10, 9.4.2.9.14).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datawriter_access<Auth: Authentication, Access: AccessControl>(
+    local_prefix: GuidPrefix,
+    domain_id: DomainId,
+    security_enabled: bool,
+    is_write_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    remote_writer_guid: Guid,
+    local_subscription_data: &SubscriptionBuiltinTopicData,
+    remote_publication_data: &PublicationBuiltinTopicData,
+    access_control_plugin: Option<&mut Access>,
+    local_permissions_handle: Option<&Access::PermissionsHandle>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> bool {
+    if !security_enabled || remote_writer_guid.prefix() == local_prefix {
+        return true;
+    }
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == remote_writer_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return !is_write_protected;
+    }
+    if !is_write_protected {
+        return true;
+    }
+    let Some(access_control) = access_control_plugin else {
+        return true;
+    };
+    let Some(remote_perm) = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == remote_writer_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())
+    else {
+        return false;
+    };
+    if access_control
+        .check_remote_datawriter(remote_perm, domain_id, remote_publication_data)
+        .is_err()
+    {
+        return false;
+    }
+    if let Some(local_perm) = local_permissions_handle {
+        if access_control
+            .check_local_datareader_match(
+                local_perm,
+                remote_perm,
+                local_subscription_data,
+                remote_publication_data,
+            )
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks instance-level AccessControl permissions (`check_remote_datawriter_register_instance`
+/// and `check_remote_datawriter_dispose_instance`) when receiving a sample from a remote
+/// `DataWriter` on a write-protected `DataReader` (Section 9.8.8.2 Figure 27).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_remote_datawriter_instance_access<
+    Auth: Authentication,
+    Access: AccessControl,
+>(
+    local_prefix: GuidPrefix,
+    security_enabled: bool,
+    is_write_protected: bool,
+    discovered_participant_list: &[DiscoveredParticipantInfo],
+    writer_guid: Guid,
+    change_kind: ChangeKind,
+    instance_exists: bool,
+    local_subscription_data: &SubscriptionBuiltinTopicData,
+    instance_handle: &InstanceHandle,
+    access_control_plugin: Option<&mut Access>,
+    remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+) -> bool {
+    if !security_enabled || !is_write_protected || writer_guid.prefix() == local_prefix {
+        return true;
+    }
+    let Some(access_control) = access_control_plugin else {
+        return true;
+    };
+    let is_remote_authenticated = discovered_participant_list
+        .iter()
+        .any(|p| p.guid_prefix == writer_guid.prefix() && p.is_authenticated);
+    if !is_remote_authenticated {
+        return true;
+    }
+    let Some(remote_perm) = remote_handles
+        .iter()
+        .find(|r| r.guid_prefix == writer_guid.prefix())
+        .and_then(|r| r.remote_permissions_handle.as_ref())
+    else {
+        return false;
+    };
+    let publication_handle = InstanceHandle::new(writer_guid.into());
+    if matches!(change_kind, ChangeKind::Alive | ChangeKind::AliveFiltered) && !instance_exists {
+        access_control
+            .check_remote_datawriter_register_instance(
+                remote_perm,
+                local_subscription_data,
+                &publication_handle,
+                instance_handle,
+            )
+            .is_ok()
+    } else if matches!(
+        change_kind,
+        ChangeKind::NotAliveDisposed | ChangeKind::NotAliveDisposedUnregistered
+    ) && instance_exists
+    {
+        access_control
+            .check_remote_datawriter_dispose_instance(
+                remote_perm,
+                local_subscription_data,
+                &publication_handle,
+                instance_handle,
+            )
+            .is_ok()
+    } else {
+        true
+    }
 }
 
 impl DcpsDomainParticipant {
@@ -180,11 +373,11 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn fail_remote_authentication<Auth: Authentication>(
+    fn fail_remote_authentication<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         now: Time,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let allow_unauth = self.security_info.as_ref().is_some_and(|s| {
             s.participant_security_config
@@ -207,16 +400,221 @@ impl DcpsDomainParticipant {
         }
     }
 
+    pub(crate) fn reject_remote_participant_access<Auth: Authentication, Access: AccessControl>(
+        &mut self,
+        remote_guid: Guid,
+        now: Time,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+    ) {
+        let handle = InstanceHandle::new(remote_guid.into());
+        remove_remote_handles(remote_handles, remote_guid.prefix());
+        self.domain_participant.ignored_participants.insert(handle);
+        self.remove_discovered_participant(&handle, now);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn authorize_remote_participant<Auth: Authentication, Access: AccessControl>(
+        &mut self,
+        remote_guid: Guid,
+        now: Time,
+        auth_plugin: &mut Auth,
+        local_identity_handle: &Auth::IdentityHandle,
+        access_control_plugin: Option<&mut Access>,
+        peer_credential_token: Option<AuthenticatedPeerCredentialToken>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+    ) {
+        let is_access_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_access_protected);
+
+        let Some((remote_permissions_token, participant_data)) =
+            self.find_discovered_mut(remote_guid.prefix()).map(|p| {
+                (
+                    p.dds_participant_data
+                        .permissions_token
+                        .clone()
+                        .unwrap_or_default(),
+                    p.dds_participant_data.clone(),
+                )
+            })
+        else {
+            return;
+        };
+
+        if let Some(access_control) = access_control_plugin {
+            match peer_credential_token {
+                None => {
+                    if is_access_protected {
+                        self.reject_remote_participant_access(remote_guid, now, remote_handles);
+                        return;
+                    }
+                }
+                Some(credential_token) => {
+                    let perm_result = {
+                        let Some(remote_identity_handle) = remote_handles
+                            .iter()
+                            .find(|r| r.guid_prefix == remote_guid.prefix())
+                            .and_then(|r| r.remote_identity_handle.as_ref())
+                        else {
+                            if is_access_protected {
+                                self.reject_remote_participant_access(
+                                    remote_guid,
+                                    now,
+                                    remote_handles,
+                                );
+                                return;
+                            }
+                            self.complete_remote_authentication(remote_guid);
+                            return;
+                        };
+                        access_control.validate_remote_permissions(
+                            auth_plugin,
+                            local_identity_handle,
+                            remote_identity_handle,
+                            remote_permissions_token,
+                            credential_token,
+                        )
+                    };
+
+                    match perm_result {
+                        Ok(remote_permissions_handle) => {
+                            if is_access_protected
+                                && access_control
+                                    .check_remote_participant(
+                                        &remote_permissions_handle,
+                                        self.domain_participant.domain_id,
+                                        &participant_data,
+                                    )
+                                    .is_err()
+                            {
+                                self.reject_remote_participant_access(
+                                    remote_guid,
+                                    now,
+                                    remote_handles,
+                                );
+                                return;
+                            }
+                            remote_handles_mut(remote_handles, remote_guid.prefix())
+                                .remote_permissions_handle = Some(remote_permissions_handle);
+                        }
+                        Err(_) => {
+                            if is_access_protected {
+                                self.reject_remote_participant_access(
+                                    remote_guid,
+                                    now,
+                                    remote_handles,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.complete_remote_authentication(remote_guid);
+    }
+
+    /// Re-checks `check_remote_participant` on a QoS update for an already-authenticated
+    /// remote participant (Section 9.4.2.9.9). Returns `false` if access is denied and
+    /// the participant was removed/ignored.
+    pub(crate) fn check_remote_participant_qos_update<
+        Auth: Authentication,
+        Access: AccessControl,
+    >(
+        &mut self,
+        remote_guid: Guid,
+        updated_participant_data: &ParticipantBuiltinTopicData,
+        now: Time,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+    ) -> bool {
+        let is_access_protected = self
+            .security_info
+            .as_ref()
+            .is_some_and(|s| s.participant_security_config.is_access_protected);
+        if !is_access_protected {
+            return true;
+        }
+        let Some(access_control) = access_control_plugin else {
+            return true;
+        };
+        let is_allowed = remote_handles
+            .iter()
+            .find(|r| r.guid_prefix == remote_guid.prefix())
+            .and_then(|r| r.remote_permissions_handle.as_ref())
+            .is_some_and(|perm_handle| {
+                access_control
+                    .check_remote_participant(
+                        perm_handle,
+                        self.domain_participant.domain_id,
+                        updated_participant_data,
+                    )
+                    .is_ok()
+            });
+        if !is_allowed {
+            self.reject_remote_participant_access(remote_guid, now, remote_handles);
+            return false;
+        }
+        true
+    }
+
+    /// Checks `check_remote_topic` for a topic announced by an authenticated remote
+    /// participant (Section 9.8.7 / 9.4.2.9.12). Returns `false` if the topic should
+    /// be ignored.
+    pub(crate) fn check_remote_topic_access<Auth: Authentication, Access: AccessControl>(
+        &self,
+        writer_guid_prefix: GuidPrefix,
+        topic_data: &TopicBuiltinTopicData,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+    ) -> bool {
+        if writer_guid_prefix == self.local_participant_guid().prefix() {
+            return true;
+        }
+        if self.security_info.is_none() {
+            return true;
+        }
+        let Some(access_control) = access_control_plugin else {
+            return true;
+        };
+        let is_remote_authenticated = self
+            .domain_participant
+            .discovered_participant_list
+            .iter()
+            .any(|p| p.guid_prefix == writer_guid_prefix && p.is_authenticated);
+        if !is_remote_authenticated {
+            return true;
+        }
+        let Some(remote_permissions_handle) = remote_handles
+            .iter()
+            .find(|r| r.guid_prefix == writer_guid_prefix)
+            .and_then(|r| r.remote_permissions_handle.as_ref())
+        else {
+            return true;
+        };
+        access_control
+            .check_remote_topic(
+                remote_permissions_handle,
+                self.domain_participant.domain_id,
+                topic_data,
+            )
+            .is_ok()
+    }
+
     /// Calls `validate_remote_identity` synchronously and advances the
     /// discovered participant's inline auth state.
-    pub(crate) fn run_validate_remote_identity<Auth: Authentication>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_validate_remote_identity<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
         local_identity_handle: &Auth::IdentityHandle,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let (remote_identity_token, remote_auth_request_token) = {
             let Some(p) = self.find_discovered_mut(remote_guid.prefix()) else {
@@ -248,7 +646,15 @@ impl DcpsDomainParticipant {
                     now,
                     transport_participant,
                 );
-                self.complete_remote_authentication(remote_guid);
+                self.authorize_remote_participant(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    Some(AuthenticatedPeerCredentialToken::default()),
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationPendingHandshakeRequest(out) => {
                 remote_handles_mut(remote_handles, remote_guid.prefix()).remote_identity_handle =
@@ -270,6 +676,7 @@ impl DcpsDomainParticipant {
                     transport_participant,
                     auth_plugin,
                     local_identity_handle,
+                    access_control_plugin,
                     remote_handles,
                 );
             }
@@ -296,7 +703,15 @@ impl DcpsDomainParticipant {
                     now,
                     transport_participant,
                 );
-                self.complete_remote_authentication(remote_guid);
+                self.authorize_remote_participant(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    Some(AuthenticatedPeerCredentialToken::default()),
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationPendingRetry => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
@@ -310,14 +725,16 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn run_begin_handshake_request<Auth: Authentication>(
+    #[allow(clippy::too_many_arguments)]
+    fn run_begin_handshake_request<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
         local_identity_handle: &Auth::IdentityHandle,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let serialized_local_participant_data = self.serialized_local_participant_data();
         let outcome = {
@@ -372,12 +789,26 @@ impl DcpsDomainParticipant {
                         sent.as_ref().map(|m| m.message_identity.clone());
                     p.auth.last_sent_handshake_message = sent;
                 }
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationOk(out) => {
                 remote_handles_mut(remote_handles, remote_guid.prefix()).handshake_handle =
                     Some(out.handshake_handle);
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationPendingRetry => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
@@ -393,7 +824,7 @@ impl DcpsDomainParticipant {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_begin_handshake_reply<Auth: Authentication>(
+    fn run_begin_handshake_reply<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         token: HandshakeMessageToken,
@@ -402,7 +833,8 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
         local_identity_handle: &Auth::IdentityHandle,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let serialized_local_participant_data = self.serialized_local_participant_data();
         let outcome = {
@@ -458,12 +890,26 @@ impl DcpsDomainParticipant {
                         sent.as_ref().map(|m| m.message_identity.clone());
                     p.auth.last_sent_handshake_message = sent;
                 }
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationOk(out) => {
                 remote_handles_mut(remote_handles, remote_guid.prefix()).handshake_handle =
                     Some(out.handshake_handle);
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationPendingRetry => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
@@ -482,7 +928,7 @@ impl DcpsDomainParticipant {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_process_handshake<Auth: Authentication>(
+    fn run_process_handshake<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         token: HandshakeMessageToken,
@@ -490,7 +936,9 @@ impl DcpsDomainParticipant {
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: &mut Auth,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        local_identity_handle: &Auth::IdentityHandle,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let outcome = {
             let Some(handshake_handle) = remote_handles
@@ -536,7 +984,14 @@ impl DcpsDomainParticipant {
                         sent.as_ref().map(|m| m.message_identity.clone());
                     p.auth.last_sent_handshake_message = sent;
                 }
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationOk(_)
             | ValidationResult::ValidationOkFinalMessage(None) => {
@@ -544,7 +999,14 @@ impl DcpsDomainParticipant {
                     p.auth.last_sent_handshake_message = None;
                     p.auth.last_sent_message_identity = None;
                 }
-                self.finalize_handshake(remote_guid, now, auth_plugin, remote_handles);
+                self.finalize_handshake(
+                    remote_guid,
+                    now,
+                    auth_plugin,
+                    local_identity_handle,
+                    access_control_plugin,
+                    remote_handles,
+                );
             }
             ValidationResult::ValidationPendingRetry => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
@@ -563,14 +1025,17 @@ impl DcpsDomainParticipant {
         }
     }
 
-    fn finalize_handshake<Auth: Authentication>(
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_handshake<Auth: Authentication, Access: AccessControl>(
         &mut self,
         remote_guid: Guid,
         now: Time,
         auth_plugin: &mut Auth,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        local_identity_handle: &Auth::IdentityHandle,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
-        let result = {
+        let (shared_secret_result, peer_credential_result) = {
             let Some(handshake_handle) = remote_handles
                 .iter()
                 .find(|r| r.guid_prefix == remote_guid.prefix())
@@ -579,41 +1044,56 @@ impl DcpsDomainParticipant {
                 self.fail_remote_authentication(remote_guid, now, remote_handles);
                 return;
             };
-            auth_plugin
-                .get_shared_secret(handshake_handle)
-                .and_then(|secret| {
-                    auth_plugin
-                        .get_authenticated_peer_credential_token(handshake_handle)
-                        .map(|cred| (secret, cred))
-                })
+            let secret = auth_plugin.get_shared_secret(handshake_handle);
+            let cred = if secret.is_ok() {
+                Some(auth_plugin.get_authenticated_peer_credential_token(handshake_handle))
+            } else {
+                None
+            };
+            (secret, cred)
         };
 
-        match result {
-            Ok((shared_secret, peer_credential)) => {
-                remote_handles_mut(remote_handles, remote_guid.prefix()).shared_secret_handle =
-                    Some(shared_secret);
+        let Ok(shared_secret) = shared_secret_result else {
+            self.fail_remote_authentication(remote_guid, now, remote_handles);
+            return;
+        };
+        remote_handles_mut(remote_handles, remote_guid.prefix()).shared_secret_handle =
+            Some(shared_secret);
+
+        let peer_credential = match peer_credential_result {
+            Some(Ok(cred)) => {
                 if let Some(p) = self.find_discovered_mut(remote_guid.prefix()) {
-                    p.auth.authenticated_peer_credential_token = Some(peer_credential);
+                    p.auth.authenticated_peer_credential_token = Some(cred.clone());
                 }
-                self.complete_remote_authentication(remote_guid);
+                Some(cred)
             }
-            Err(_) => {
-                self.fail_remote_authentication(remote_guid, now, remote_handles);
-            }
-        }
+            _ => None,
+        };
+
+        self.authorize_remote_participant(
+            remote_guid,
+            now,
+            auth_plugin,
+            local_identity_handle,
+            access_control_plugin,
+            peer_credential,
+            remote_handles,
+        );
     }
 
     /// Handles an incoming `ParticipantStatelessMessage` synchronously using
     /// the participant-owned authentication plugin and handles, discarding
     /// unexpected messages.
-    pub(crate) fn handle_stateless_security_message<Auth: Authentication>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn handle_stateless_security_message<Auth: Authentication, Access: AccessControl>(
         &mut self,
         msg: &ParticipantGenericMessage,
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let (Some(auth_plugin), Some(local_identity_handle)) = (auth_plugin, local_identity_handle)
         else {
@@ -665,6 +1145,7 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
@@ -732,6 +1213,7 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
@@ -743,6 +1225,8 @@ impl DcpsDomainParticipant {
                             now,
                             transport_participant,
                             auth_plugin,
+                            local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
@@ -753,13 +1237,15 @@ impl DcpsDomainParticipant {
     }
 
     /// Processes any due authentication retries or handshake message resends.
-    pub(crate) fn handle_security_retry<Auth: Authentication>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn handle_security_retry<Auth: Authentication, Access: AccessControl>(
         &mut self,
         now: Time,
         transport_participant: &mut impl RtpsParticipant,
         auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        mut access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) {
         let (Some(auth_plugin), Some(local_identity_handle)) = (auth_plugin, local_identity_handle)
         else {
@@ -843,6 +1329,7 @@ impl DcpsDomainParticipant {
                         transport_participant,
                         auth_plugin,
                         local_identity_handle,
+                        access_control_plugin.as_deref_mut(),
                         remote_handles,
                     );
                 }
@@ -853,6 +1340,7 @@ impl DcpsDomainParticipant {
                         transport_participant,
                         auth_plugin,
                         local_identity_handle,
+                        access_control_plugin.as_deref_mut(),
                         remote_handles,
                     );
                 }
@@ -865,6 +1353,7 @@ impl DcpsDomainParticipant {
                         transport_participant,
                         auth_plugin,
                         local_identity_handle,
+                        access_control_plugin.as_deref_mut(),
                         remote_handles,
                     );
                 }
@@ -876,6 +1365,8 @@ impl DcpsDomainParticipant {
                         now,
                         transport_participant,
                         auth_plugin,
+                        local_identity_handle,
+                        access_control_plugin.as_deref_mut(),
                         remote_handles,
                     );
                 }

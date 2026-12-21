@@ -554,14 +554,27 @@ impl DcpsDomainParticipant {
         Ok(data_writer.get_offered_deadline_missed_status())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn enable_data_writer(
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(skip(
+        self,
+        transport_participant,
+        access_control_plugin,
+        permissions_handle,
+        remote_handles
+    ))]
+    pub fn enable_data_writer<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: AccessControl,
+    >(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        access_control_plugin: Option<&mut Access>,
+        permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> DdsResult<()> {
         let Some(publisher) = self
             .domain_participant
@@ -588,7 +601,12 @@ impl DcpsDomainParticipant {
                 enable_type_information,
                 transport_participant,
             );
-            self.process_discovered_readers(now);
+            self.process_discovered_readers(
+                now,
+                access_control_plugin,
+                permissions_handle,
+                remote_handles,
+            );
 
             if let Some(publisher) = self
                 .domain_participant
@@ -615,9 +633,13 @@ impl DcpsDomainParticipant {
         self,
         transport_participant,
         access_control_plugin,
-        permissions_handle
+        permissions_handle,
+        remote_handles
     ))]
-    pub fn set_data_writer_qos<Access: AccessControl>(
+    pub fn set_data_writer_qos<
+        Auth: crate::security::plugins::authentication::Authentication,
+        Access: AccessControl,
+    >(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
@@ -625,8 +647,9 @@ impl DcpsDomainParticipant {
         now: Time,
         enable_type_information: bool,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
-        access_control_plugin: Option<&mut Access>,
+        mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
     ) -> DdsResult<()> {
         let domain_id = self.domain_participant.domain_id;
         let Some(publisher) = self
@@ -654,7 +677,9 @@ impl DcpsDomainParticipant {
         if data_writer.enabled {
             data_writer.qos.check_immutability(&qos)?;
         }
-        if let (Some(ac), Some(perm_handle)) = (access_control_plugin, permissions_handle) {
+        if let (Some(ac), Some(perm_handle)) =
+            (access_control_plugin.as_deref_mut(), permissions_handle)
+        {
             ac.check_create_datawriter(
                 perm_handle,
                 domain_id,
@@ -675,6 +700,117 @@ impl DcpsDomainParticipant {
                 enable_type_information,
                 transport_participant,
             );
+            if let (Some(ac), Some(local_perm)) = (access_control_plugin, permissions_handle) {
+                let local_prefix = crate::transport::types::Guid::from(<[u8; 16]>::from(
+                    self.domain_participant.instance_handle,
+                ))
+                .prefix();
+                let participant_instance_handle = self.domain_participant.instance_handle;
+                let locally_created_topic_list =
+                    &self.domain_participant.locally_created_topic_list;
+                if let Some(publisher) = self
+                    .domain_participant
+                    .user_defined_publisher_list
+                    .iter_mut()
+                    .find(|x| &x.instance_handle == publisher_handle)
+                {
+                    let publisher_qos = publisher.qos.clone();
+                    if let Some(data_writer) = publisher
+                        .data_writer_list
+                        .iter_mut()
+                        .find(|x| &x.instance_handle == data_writer_handle)
+                    {
+                        let topic = locally_created_topic_list
+                            .iter()
+                            .find(|t| t.topic_name == data_writer.topic_name);
+                        let is_read_protected = data_writer
+                            .security_config
+                            .as_ref()
+                            .map(|c| c.parent.is_read_protected)
+                            .or_else(|| {
+                                topic
+                                    .and_then(|t| t.security_config.as_ref())
+                                    .map(|c| c.is_read_protected)
+                            })
+                            .unwrap_or(false);
+                        if is_read_protected {
+                            if let Some(topic) = topic {
+                                let local_pub =
+                                    crate::builtin_topics::PublicationBuiltinTopicData {
+                                        key: crate::builtin_topics::BuiltInTopicKey {
+                                            value: data_writer.transport_writer.guid().into(),
+                                        },
+                                        participant_key: crate::builtin_topics::BuiltInTopicKey {
+                                            value: participant_instance_handle.into(),
+                                        },
+                                        topic_name: String::from(data_writer.topic_name.as_ref())
+                                            .into(),
+                                        type_name: String::from(topic.type_name.as_ref()).into(),
+                                        type_information: None,
+                                        durability: data_writer.qos.durability.clone(),
+                                        deadline: data_writer.qos.deadline.clone(),
+                                        latency_budget: data_writer.qos.latency_budget.clone(),
+                                        liveliness: data_writer.qos.liveliness.clone(),
+                                        reliability: data_writer.qos.reliability.clone(),
+                                        lifespan: data_writer.qos.lifespan.clone(),
+                                        user_data: data_writer.qos.user_data.clone(),
+                                        ownership: data_writer.qos.ownership.clone(),
+                                        ownership_strength: data_writer
+                                            .qos
+                                            .ownership_strength
+                                            .clone(),
+                                        destination_order: data_writer
+                                            .qos
+                                            .destination_order
+                                            .clone(),
+                                        presentation: publisher_qos.presentation.clone(),
+                                        partition: publisher_qos.partition.clone(),
+                                        topic_data: topic.qos.topic_data.clone(),
+                                        group_data: publisher_qos.group_data.clone(),
+                                        representation: data_writer.qos.representation.clone(),
+                                        protection_info: data_writer
+                                            .security_config
+                                            .as_ref()
+                                            .map(Into::into)
+                                            .unwrap_or_default(),
+                                        symmetric_cipher: data_writer
+                                            .security_config
+                                            .as_ref()
+                                            .map(|c| c.algorithm_info.symmetric_cipher)
+                                            .unwrap_or_default(),
+                                    };
+                                let mut to_unmatch = alloc::vec::Vec::new();
+                                for sub in &data_writer.matched_subscription_list {
+                                    let remote_guid =
+                                        crate::transport::types::Guid::from(sub.key().value);
+                                    if remote_guid.prefix() == local_prefix {
+                                        continue;
+                                    }
+                                    let allowed = remote_handles
+                                        .iter()
+                                        .find(|r| r.guid_prefix == remote_guid.prefix())
+                                        .and_then(|r| r.remote_permissions_handle.as_ref())
+                                        .is_some_and(|remote_perm| {
+                                            ac.check_local_datawriter_match(
+                                                local_perm,
+                                                remote_perm,
+                                                &local_pub,
+                                                sub,
+                                            )
+                                            .is_ok()
+                                        });
+                                    if !allowed {
+                                        to_unmatch.push(InstanceHandle::new(sub.key().value));
+                                    }
+                                }
+                                for handle in to_unmatch {
+                                    data_writer.remove_matched_subscription(&handle);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }

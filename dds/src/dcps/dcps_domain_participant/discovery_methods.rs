@@ -1032,8 +1032,23 @@ impl DcpsDomainParticipant {
             .write_message(transport_participant, now);
     }
 
-    #[tracing::instrument(skip(self))]
-    pub fn process_discovered_readers(&mut self, now: Time) {
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(skip(
+        self,
+        access_control_plugin,
+        local_permissions_handle,
+        remote_handles
+    ))]
+    pub fn process_discovered_readers<
+        Auth: Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
+        &mut self,
+        now: Time,
+        mut access_control_plugin: Option<&mut Access>,
+        local_permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+    ) {
         if self.domain_participant.discovered_reader_list.is_empty()
             || self
                 .domain_participant
@@ -1042,6 +1057,10 @@ impl DcpsDomainParticipant {
         {
             return;
         }
+
+        let security_enabled = self.security_info.is_some();
+        let local_prefix =
+            Guid::from(<[u8; 16]>::from(self.domain_participant.instance_handle)).prefix();
 
         let DomainParticipantEntity {
             discovered_reader_list,
@@ -1093,11 +1112,11 @@ impl DcpsDomainParticipant {
                     if ignored_subscriptions.contains(&reader_handle) {
                         continue;
                     }
-                    if let Some(matched) = data_writer
+                    let already_matched = data_writer
                         .matched_subscription_list
                         .iter()
-                        .find(|x| x.key() == discovered_reader_data.dds_subscription_data.key())
-                    {
+                        .find(|x| x.key() == discovered_reader_data.dds_subscription_data.key());
+                    if let Some(matched) = already_matched {
                         if matched == &discovered_reader_data.dds_subscription_data {
                             continue;
                         }
@@ -1117,6 +1136,72 @@ impl DcpsDomainParticipant {
                             .iter_mut()
                             .find(|x| x.topic_name == writer_topic_name)
                             .expect("A matched topic to the writer must exist");
+
+                        let is_read_protected = data_writer
+                            .security_config
+                            .as_ref()
+                            .map(|c| c.parent.is_read_protected)
+                            .or_else(|| {
+                                writer_associated_topic
+                                    .security_config
+                                    .as_ref()
+                                    .map(|c| c.is_read_protected)
+                            })
+                            .unwrap_or(false);
+                        let local_publication_data = PublicationBuiltinTopicData {
+                            key: BuiltInTopicKey {
+                                value: data_writer.transport_writer.guid().into(),
+                            },
+                            participant_key: BuiltInTopicKey {
+                                value: participant_instance_handle.into(),
+                            },
+                            topic_name: data_writer.topic_name.to_string().into(),
+                            type_name: writer_associated_topic.type_name.to_string().into(),
+                            type_information: None,
+                            durability: data_writer.qos.durability.clone(),
+                            deadline: data_writer.qos.deadline.clone(),
+                            latency_budget: data_writer.qos.latency_budget.clone(),
+                            liveliness: data_writer.qos.liveliness.clone(),
+                            reliability: data_writer.qos.reliability.clone(),
+                            lifespan: data_writer.qos.lifespan.clone(),
+                            user_data: data_writer.qos.user_data.clone(),
+                            ownership: data_writer.qos.ownership.clone(),
+                            ownership_strength: data_writer.qos.ownership_strength.clone(),
+                            destination_order: data_writer.qos.destination_order.clone(),
+                            presentation: publisher_qos.presentation.clone(),
+                            partition: publisher_qos.partition.clone(),
+                            topic_data: writer_associated_topic.qos.topic_data.clone(),
+                            group_data: publisher_qos.group_data.clone(),
+                            representation: data_writer.qos.representation.clone(),
+                            protection_info: data_writer
+                                .security_config
+                                .as_ref()
+                                .map(Into::into)
+                                .unwrap_or_default(),
+                            symmetric_cipher: data_writer
+                                .security_config
+                                .as_ref()
+                                .map(|c| c.algorithm_info.symmetric_cipher)
+                                .unwrap_or_default(),
+                        };
+                        let Some(relay_only) =
+                            crate::dcps::dcps_domain_participant::security_methods::check_remote_datareader_access(
+                                local_prefix,
+                                domain_id,
+                                security_enabled,
+                                is_read_protected,
+                                discovered_participant_list,
+                                discovered_reader_data.reader_proxy.remote_reader_guid,
+                                &local_publication_data,
+                                &discovered_reader_data.dds_subscription_data,
+                                access_control_plugin.as_deref_mut(),
+                                local_permissions_handle,
+                                remote_handles,
+                            )
+                        else {
+                            data_writer.remove_matched_subscription(&reader_handle);
+                            continue;
+                        };
 
                         let is_matched_type = if self.enable_type_information {
                             match &discovered_reader_data
@@ -1391,6 +1476,10 @@ impl DcpsDomainParticipant {
                                             discovered_reader_data.dds_subscription_data.clone(),
                                         ),
                                     };
+                                    data_writer.set_matched_subscription_relay_only(
+                                        reader_handle,
+                                        relay_only,
+                                    );
                                     data_writer.publication_matched_status.current_count =
                                         data_writer.matched_subscription_list.len() as i32;
                                     data_writer.publication_matched_status.current_count_change +=
@@ -1712,8 +1801,23 @@ impl DcpsDomainParticipant {
         data_writer.remove_matched_subscription(&subscription_handle);
     }
 
-    #[tracing::instrument(skip(self))]
-    pub fn process_discovered_writers(&mut self, now: Time) {
+    #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(skip(
+        self,
+        access_control_plugin,
+        local_permissions_handle,
+        remote_handles
+    ))]
+    pub fn process_discovered_writers<
+        Auth: Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
+        &mut self,
+        now: Time,
+        mut access_control_plugin: Option<&mut Access>,
+        local_permissions_handle: Option<&Access::PermissionsHandle>,
+        remote_handles: &[RemoteParticipantSecurityHandles<Auth, Access>],
+    ) {
         if self.domain_participant.discovered_writer_list.is_empty()
             || self
                 .domain_participant
@@ -1722,6 +1826,10 @@ impl DcpsDomainParticipant {
         {
             return;
         }
+
+        let security_enabled = self.security_info.is_some();
+        let local_prefix =
+            Guid::from(<[u8; 16]>::from(self.domain_participant.instance_handle)).prefix();
 
         let DomainParticipantEntity {
             discovered_writer_list,
@@ -1816,6 +1924,74 @@ impl DcpsDomainParticipant {
                         } else {
                             continue;
                         };
+
+                        let is_write_protected = data_reader
+                            .security_config
+                            .as_ref()
+                            .map(|c| c.parent.is_write_protected)
+                            .or_else(|| {
+                                reader_associated_topic
+                                    .security_config
+                                    .as_ref()
+                                    .map(|c| c.is_write_protected)
+                            })
+                            .unwrap_or(false);
+                        let local_subscription_data = SubscriptionBuiltinTopicData {
+                            key: BuiltInTopicKey {
+                                value: data_reader.transport_reader.guid().into(),
+                            },
+                            participant_key: BuiltInTopicKey {
+                                value: participant_instance_handle.into(),
+                            },
+                            topic_name: _String {
+                                value: reader_associated_topic.topic_name.to_string(),
+                            },
+                            type_name: _String {
+                                value: reader_associated_topic.type_name.to_string(),
+                            },
+                            type_information: None,
+                            durability: data_reader.qos.durability.clone(),
+                            deadline: data_reader.qos.deadline.clone(),
+                            latency_budget: data_reader.qos.latency_budget.clone(),
+                            liveliness: data_reader.qos.liveliness.clone(),
+                            reliability: data_reader.qos.reliability.clone(),
+                            ownership: data_reader.qos.ownership.clone(),
+                            destination_order: data_reader.qos.destination_order.clone(),
+                            user_data: data_reader.qos.user_data.clone(),
+                            time_based_filter: data_reader.qos.time_based_filter.clone(),
+                            presentation: subscriber_qos.presentation.clone(),
+                            partition: subscriber_qos.partition.clone(),
+                            topic_data: reader_associated_topic.qos.topic_data.clone(),
+                            group_data: subscriber_qos.group_data.clone(),
+                            representation: data_reader.qos.representation.clone(),
+                            type_consistency: data_reader.qos.type_consistency.clone(),
+                            protection_info: data_reader
+                                .security_config
+                                .as_ref()
+                                .map(Into::into)
+                                .unwrap_or_default(),
+                            symmetric_cipher: data_reader
+                                .security_config
+                                .as_ref()
+                                .map(|c| c.algorithm_info.symmetric_cipher)
+                                .unwrap_or_default(),
+                        };
+                        if !crate::dcps::dcps_domain_participant::security_methods::check_remote_datawriter_access(
+                            local_prefix,
+                            domain_id,
+                            security_enabled,
+                            is_write_protected,
+                            discovered_participant_list,
+                            discovered_writer_data.writer_proxy.remote_writer_guid,
+                            &local_subscription_data,
+                            &discovered_writer_data.dds_publication_data,
+                            access_control_plugin.as_deref_mut(),
+                            local_permissions_handle,
+                            remote_handles,
+                        ) {
+                            data_reader.remove_matched_publication(&writer_handle, now);
+                            continue;
+                        }
 
                         let is_matched_topic_name =
                             discovered_writer_data.dds_publication_data.topic_name()
@@ -3062,9 +3238,13 @@ impl DcpsDomainParticipant {
         transport_participant,
         auth_plugin,
         local_identity_handle,
+        access_control_plugin,
         remote_handles
     ))]
-    pub(crate) fn add_discovered_participant<Auth: Authentication>(
+    pub(crate) fn add_discovered_participant<
+        Auth: Authentication,
+        Access: crate::security::plugins::access_control::AccessControl,
+    >(
         &mut self,
         discovered_participant_data: &SpdpDiscoveredParticipantData,
         now: Time,
@@ -3072,7 +3252,8 @@ impl DcpsDomainParticipant {
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
         auth_plugin: Option<&mut Auth>,
         local_identity_handle: Option<&Auth::IdentityHandle>,
-        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth>>,
+        access_control_plugin: Option<&mut Access>,
+        remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
     ) -> bool {
         // Check that the domainId of the discovered participant equals the local one.
         // If it is not equal then there the local endpoints are not configured to
@@ -3196,38 +3377,68 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
                 } else {
                     self.match_regular_builtin_endpoints(discovered_participant_data);
                 }
-            } else if let Some(p) = self
+            } else if let Some((was_authenticated, phase, qos_changed)) = self
                 .domain_participant
                 .discovered_participant_list
-                .iter_mut()
+                .iter()
                 .find(|p| {
                     p.dds_participant_data.key().value
                         == discovered_participant_data.dds_participant_data.key.value
                 })
+                .map(|p| {
+                    let qos_changed = p.dds_participant_data.user_data
+                        != discovered_participant_data.dds_participant_data.user_data
+                        || p.dds_participant_data.property
+                            != discovered_participant_data.dds_participant_data.property;
+                    (p.is_authenticated, p.auth.phase.clone(), qos_changed)
+                })
             {
-                let was_authenticated = p.is_authenticated;
-                let phase = p.auth.phase.clone();
-                p.dds_participant_data = discovered_participant_data.dds_participant_data.clone();
-                p.spdp_data = discovered_participant_data.clone();
-                p.default_unicast_locator_list = discovered_participant_data
-                    .participant_proxy
-                    .default_unicast_locator_list
-                    .clone();
-                p.default_multicast_locator_list = discovered_participant_data
-                    .participant_proxy
-                    .default_multicast_locator_list
-                    .clone();
-                p.lease_duration = discovered_participant_data.lease_duration;
-                p.last_communication_timestamp = now;
-
-                if should_start_auth && !was_authenticated && phase == RemoteAuthPhase::Unvalidated
+                if was_authenticated && !is_local_participant && qos_changed {
+                    let remote_guid =
+                        Guid::from(discovered_participant_data.dds_participant_data.key.value);
+                    if !self.check_remote_participant_qos_update(
+                        remote_guid,
+                        &discovered_participant_data.dds_participant_data,
+                        now,
+                        access_control_plugin,
+                        remote_handles,
+                    ) {
+                        return false;
+                    }
+                } else if should_start_auth
+                    && !was_authenticated
+                    && phase == RemoteAuthPhase::Unvalidated
                 {
+                    if let Some(p) = self
+                        .domain_participant
+                        .discovered_participant_list
+                        .iter_mut()
+                        .find(|p| {
+                            p.dds_participant_data.key().value
+                                == discovered_participant_data.dds_participant_data.key.value
+                        })
+                    {
+                        p.dds_participant_data =
+                            discovered_participant_data.dds_participant_data.clone();
+                        p.spdp_data = discovered_participant_data.clone();
+                        p.default_unicast_locator_list = discovered_participant_data
+                            .participant_proxy
+                            .default_unicast_locator_list
+                            .clone();
+                        p.default_multicast_locator_list = discovered_participant_data
+                            .participant_proxy
+                            .default_multicast_locator_list
+                            .clone();
+                        p.lease_duration = discovered_participant_data.lease_duration;
+                        p.last_communication_timestamp = now;
+                    }
                     self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
                     if let (Some(auth_plugin), Some(local_identity_handle)) =
                         (auth_plugin, local_identity_handle)
@@ -3240,14 +3451,53 @@ impl DcpsDomainParticipant {
                             transport_participant,
                             auth_plugin,
                             local_identity_handle,
+                            access_control_plugin,
                             remote_handles,
                         );
                     }
-                } else if !should_start_auth && !was_authenticated && allow_unauth {
+                    let handle = InstanceHandle::new(
+                        discovered_participant_data.dds_participant_data.key.value,
+                    );
+                    return !self
+                        .domain_participant
+                        .ignored_participants
+                        .contains(&handle);
+                }
+
+                if let Some(p) = self
+                    .domain_participant
+                    .discovered_participant_list
+                    .iter_mut()
+                    .find(|p| {
+                        p.dds_participant_data.key().value
+                            == discovered_participant_data.dds_participant_data.key.value
+                    })
+                {
+                    p.dds_participant_data =
+                        discovered_participant_data.dds_participant_data.clone();
+                    p.spdp_data = discovered_participant_data.clone();
+                    p.default_unicast_locator_list = discovered_participant_data
+                        .participant_proxy
+                        .default_unicast_locator_list
+                        .clone();
+                    p.default_multicast_locator_list = discovered_participant_data
+                        .participant_proxy
+                        .default_multicast_locator_list
+                        .clone();
+                    p.lease_duration = discovered_participant_data.lease_duration;
+                    p.last_communication_timestamp = now;
+                }
+
+                if !should_start_auth && !was_authenticated && allow_unauth {
                     self.match_regular_builtin_endpoints(discovered_participant_data);
                 }
             }
-            true
+            let handle =
+                InstanceHandle::new(discovered_participant_data.dds_participant_data.key.value);
+            !self
+                .domain_participant
+                .ignored_participants
+                .contains(&handle)
         } else {
             false
         }

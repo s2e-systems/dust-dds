@@ -374,6 +374,87 @@ pub struct StubAccessControl {
                 + Send,
         >,
     >,
+    pub validate_remote_permissions_fn: Option<
+        Box<
+            dyn FnMut(
+                    PermissionsToken,
+                    AuthenticatedPeerCredentialToken,
+                ) -> Result<u32, SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_participant_fn: Option<
+        Box<
+            dyn FnMut(&u32, DomainId, &ParticipantBuiltinTopicData) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_topic_fn: Option<
+        Box<
+            dyn FnMut(&u32, DomainId, &TopicBuiltinTopicData) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_datawriter_fn: Option<
+        Box<
+            dyn FnMut(&u32, DomainId, &PublicationBuiltinTopicData) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_datareader_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    DomainId,
+                    &SubscriptionBuiltinTopicData,
+                ) -> Result<CheckRemoteDataReaderOut, SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_local_datawriter_match_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &u32,
+                    &PublicationBuiltinTopicData,
+                    &SubscriptionBuiltinTopicData,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_local_datareader_match_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &u32,
+                    &SubscriptionBuiltinTopicData,
+                    &PublicationBuiltinTopicData,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_datawriter_register_instance_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &SubscriptionBuiltinTopicData,
+                    &InstanceHandle,
+                    &InstanceHandle,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub check_remote_datawriter_dispose_instance_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u32,
+                    &SubscriptionBuiltinTopicData,
+                    &InstanceHandle,
+                    &InstanceHandle,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
 }
 
 impl AccessControl for StubAccessControl {
@@ -401,13 +482,17 @@ impl AccessControl for StubAccessControl {
         _auth_plugin: &mut A,
         _local_identity_handle: &A::IdentityHandle,
         _remote_identity_handle: &A::IdentityHandle,
-        _remote_permissions_token: PermissionsToken,
-        _remote_credential_token: AuthenticatedPeerCredentialToken,
+        remote_permissions_token: PermissionsToken,
+        remote_credential_token: AuthenticatedPeerCredentialToken,
     ) -> Result<Self::PermissionsHandle, SecurityException>
     where
         A: Authentication,
     {
-        Ok(1)
+        if let Some(ref mut f) = self.validate_remote_permissions_fn {
+            f(remote_permissions_token, remote_credential_token)
+        } else {
+            Ok(1)
+        }
     }
 
     fn check_create_participant(
@@ -503,78 +588,120 @@ impl AccessControl for StubAccessControl {
 
     fn check_remote_participant(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _participant_data: &ParticipantBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        participant_data: &ParticipantBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_participant_fn {
+            f(permissions_handle, domain_id, participant_data)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_remote_datawriter(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _publication_data: &PublicationBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        publication_data: &PublicationBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_datawriter_fn {
+            f(permissions_handle, domain_id, publication_data)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_remote_datareader(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _subscription_data: &SubscriptionBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        subscription_data: &SubscriptionBuiltinTopicData,
     ) -> Result<CheckRemoteDataReaderOut, SecurityException> {
-        Ok(CheckRemoteDataReaderOut::default())
+        if let Some(ref mut f) = self.check_remote_datareader_fn {
+            f(permissions_handle, domain_id, subscription_data)
+        } else {
+            Ok(CheckRemoteDataReaderOut::default())
+        }
     }
 
     fn check_remote_topic(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _domain_id: DomainId,
-        _topic_data: &TopicBuiltinTopicData,
+        permissions_handle: &Self::PermissionsHandle,
+        domain_id: DomainId,
+        topic_data: &TopicBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_topic_fn {
+            f(permissions_handle, domain_id, topic_data)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_local_datawriter_match(
         &mut self,
-        _writer_permissions_handle: &Self::PermissionsHandle,
-        _reader_permissions_handle: &Self::PermissionsHandle,
-        _publication_data: &PublicationBuiltinTopicData,
-        _subscription_data: &SubscriptionBuiltinTopicData,
+        writer_permissions_handle: &Self::PermissionsHandle,
+        reader_permissions_handle: &Self::PermissionsHandle,
+        publication_data: &PublicationBuiltinTopicData,
+        subscription_data: &SubscriptionBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_local_datawriter_match_fn {
+            f(
+                writer_permissions_handle,
+                reader_permissions_handle,
+                publication_data,
+                subscription_data,
+            )
+        } else {
+            Ok(())
+        }
     }
 
     fn check_local_datareader_match(
         &mut self,
-        _reader_permissions_handle: &Self::PermissionsHandle,
-        _writer_permissions_handle: &Self::PermissionsHandle,
-        _subscription_data: &SubscriptionBuiltinTopicData,
-        _publication_data: &PublicationBuiltinTopicData,
+        reader_permissions_handle: &Self::PermissionsHandle,
+        writer_permissions_handle: &Self::PermissionsHandle,
+        subscription_data: &SubscriptionBuiltinTopicData,
+        publication_data: &PublicationBuiltinTopicData,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_local_datareader_match_fn {
+            f(
+                reader_permissions_handle,
+                writer_permissions_handle,
+                subscription_data,
+                publication_data,
+            )
+        } else {
+            Ok(())
+        }
     }
 
     fn check_remote_datawriter_register_instance(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _reader: &SubscriptionBuiltinTopicData,
-        _publication_handle: &InstanceHandle,
-        _key: &InstanceHandle,
+        permissions_handle: &Self::PermissionsHandle,
+        reader: &SubscriptionBuiltinTopicData,
+        publication_handle: &InstanceHandle,
+        key: &InstanceHandle,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_datawriter_register_instance_fn {
+            f(permissions_handle, reader, publication_handle, key)
+        } else {
+            Ok(())
+        }
     }
 
     fn check_remote_datawriter_dispose_instance(
         &mut self,
-        _permissions_handle: &Self::PermissionsHandle,
-        _reader: &SubscriptionBuiltinTopicData,
-        _publication_handle: &InstanceHandle,
-        _key: &InstanceHandle,
+        permissions_handle: &Self::PermissionsHandle,
+        reader: &SubscriptionBuiltinTopicData,
+        publication_handle: &InstanceHandle,
+        key: &InstanceHandle,
     ) -> Result<(), SecurityException> {
-        Ok(())
+        if let Some(ref mut f) = self.check_remote_datawriter_dispose_instance_fn {
+            f(permissions_handle, reader, publication_handle, key)
+        } else {
+            Ok(())
+        }
     }
 
     fn get_permissions_token(
