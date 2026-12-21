@@ -1031,6 +1031,7 @@ impl DcpsDomainParticipant {
             discovered_reader_list,
             user_defined_publisher_list,
             discovered_participant_list,
+            discovered_topic_list,
             locally_created_topic_list,
             builtin_publisher,
             type_register,
@@ -1038,6 +1039,8 @@ impl DcpsDomainParticipant {
             instance_handle: participant_instance_handle,
             listener_mask: participant_listener_mask,
             listener_sender: participant_listener_sender,
+            ignored_subscriptions,
+            ignored_topics,
             ..
         } = &mut self.domain_participant;
 
@@ -1054,10 +1057,26 @@ impl DcpsDomainParticipant {
 
             for data_writer in &mut publisher.data_writer_list {
                 let writer_topic_name = data_writer.topic_name.clone();
+                let is_writer_topic_ignored = discovered_topic_list.iter().any(|t| {
+                    t.name() == writer_topic_name.as_ref()
+                        && ignored_topics.contains(&InstanceHandle::new(t.key().value))
+                }) || locally_created_topic_list.iter().any(|t| {
+                    t.topic_name.as_ref() == writer_topic_name.as_ref()
+                        && ignored_topics.contains(&t.instance_handle)
+                });
+                if is_writer_topic_ignored {
+                    continue;
+                }
 
                 for discovered_reader_data in discovered_reader_list.iter().filter(|x| {
                     x.dds_subscription_data.topic_name.value.as_str() == writer_topic_name.as_ref()
                 }) {
+                    let reader_handle = InstanceHandle::new(
+                        discovered_reader_data.dds_subscription_data.key().value,
+                    );
+                    if ignored_subscriptions.contains(&reader_handle) {
+                        continue;
+                    }
                     if let Some(matched) = data_writer
                         .matched_subscription_list
                         .iter()
@@ -1692,6 +1711,7 @@ impl DcpsDomainParticipant {
             discovered_writer_list,
             user_defined_subscriber_list,
             discovered_participant_list,
+            discovered_topic_list,
             content_filtered_topic_list,
             locally_created_topic_list,
             builtin_publisher,
@@ -1700,6 +1720,8 @@ impl DcpsDomainParticipant {
             instance_handle: participant_instance_handle,
             listener_mask: participant_listener_mask,
             listener_sender: participant_listener_sender,
+            ignored_publications,
+            ignored_topics,
             ..
         } = &mut self.domain_participant;
 
@@ -1722,11 +1744,27 @@ impl DcpsDomainParticipant {
                 } else {
                     data_reader.topic_name.clone()
                 };
+                let is_reader_topic_ignored = discovered_topic_list.iter().any(|t| {
+                    t.name() == reader_topic_name.as_ref()
+                        && ignored_topics.contains(&InstanceHandle::new(t.key().value))
+                }) || locally_created_topic_list.iter().any(|t| {
+                    t.topic_name.as_ref() == reader_topic_name.as_ref()
+                        && ignored_topics.contains(&t.instance_handle)
+                });
+                if is_reader_topic_ignored {
+                    continue;
+                }
 
                 for discovered_writer_data in discovered_writer_list
                     .iter()
                     .filter(|x| x.dds_publication_data.topic_name() == reader_topic_name.as_ref())
                 {
+                    let writer_handle = InstanceHandle::new(
+                        discovered_writer_data.dds_publication_data.key().value,
+                    );
+                    if ignored_publications.contains(&writer_handle) {
+                        continue;
+                    }
                     if let Some(matched) = data_reader
                         .matched_publication_list
                         .iter()
@@ -2749,6 +2787,12 @@ impl DcpsDomainParticipant {
             return;
         }
         for topic in &self.domain_participant.locally_created_topic_list {
+            if self
+                .domain_participant
+                .is_topic_ignored(topic.topic_name.as_ref())
+            {
+                continue;
+            }
             for discovered_topic in self
                 .domain_participant
                 .discovered_topic_list
@@ -3265,6 +3309,109 @@ impl DcpsDomainParticipant {
         self.remove_matched_service_reply_data_writer(prefix);
         self.remove_matched_security_builtin_endpoints(prefix);
         true
+    }
+
+    pub fn remove_discovered_publication(&mut self, handle: &InstanceHandle, now: Time) {
+        self.domain_participant.remove_discovered_writer(handle);
+
+        for subscriber in &mut self.domain_participant.user_defined_subscriber_list {
+            let (subscriber_status_condition, data_reader_list) = (
+                &mut subscriber.status_condition,
+                &mut subscriber.data_reader_list,
+            );
+            for data_reader in data_reader_list {
+                if data_reader
+                    .matched_publication_list
+                    .iter()
+                    .any(|x| &x.key().value == handle.as_ref())
+                {
+                    data_reader.remove_matched_publication(handle, now);
+                    subscriber_status_condition.add_communication_state(StatusKind::DataOnReaders);
+                }
+            }
+        }
+    }
+
+    pub fn remove_discovered_subscription(&mut self, handle: &InstanceHandle) {
+        self.domain_participant.remove_discovered_reader(handle);
+
+        for publisher in &mut self.domain_participant.user_defined_publisher_list {
+            for data_writer in &mut publisher.data_writer_list {
+                data_writer.remove_matched_subscription(handle);
+            }
+        }
+    }
+
+    pub fn remove_discovered_topic_endpoints(&mut self, topic_name: &str, now: Time) {
+        let writer_handles: Vec<InstanceHandle> = self
+            .domain_participant
+            .discovered_writer_list
+            .iter()
+            .filter(|w| w.dds_publication_data.topic_name() == topic_name)
+            .map(|w| InstanceHandle::new(w.dds_publication_data.key().value))
+            .collect();
+        for handle in writer_handles {
+            self.remove_discovered_publication(&handle, now);
+        }
+
+        let reader_handles: Vec<InstanceHandle> = self
+            .domain_participant
+            .discovered_reader_list
+            .iter()
+            .filter(|r| r.dds_subscription_data.topic_name() == topic_name)
+            .map(|r| InstanceHandle::new(r.dds_subscription_data.key().value))
+            .collect();
+        for handle in reader_handles {
+            self.remove_discovered_subscription(&handle);
+        }
+
+        let DomainParticipantEntity {
+            user_defined_subscriber_list,
+            user_defined_publisher_list,
+            content_filtered_topic_list,
+            ..
+        } = &mut self.domain_participant;
+
+        for subscriber in user_defined_subscriber_list.iter_mut() {
+            let (subscriber_status_condition, data_reader_list) = (
+                &mut subscriber.status_condition,
+                &mut subscriber.data_reader_list,
+            );
+            for data_reader in data_reader_list {
+                let reader_topic_name = content_filtered_topic_list
+                    .iter()
+                    .find(|t| t.topic_name == data_reader.topic_name)
+                    .map(|t| t.related_topic_name.as_ref())
+                    .unwrap_or(data_reader.topic_name.as_ref());
+                if reader_topic_name == topic_name {
+                    let matched_handles: Vec<InstanceHandle> = data_reader
+                        .matched_publication_list
+                        .iter()
+                        .map(|m| InstanceHandle::new(m.key().value))
+                        .collect();
+                    for handle in matched_handles {
+                        data_reader.remove_matched_publication(&handle, now);
+                        subscriber_status_condition
+                            .add_communication_state(StatusKind::DataOnReaders);
+                    }
+                }
+            }
+        }
+
+        for publisher in user_defined_publisher_list.iter_mut() {
+            for data_writer in &mut publisher.data_writer_list {
+                if data_writer.topic_name.as_ref() == topic_name {
+                    let matched_handles: Vec<InstanceHandle> = data_writer
+                        .matched_subscription_list
+                        .iter()
+                        .map(|m| InstanceHandle::new(m.key().value))
+                        .collect();
+                    for handle in matched_handles {
+                        data_writer.remove_matched_subscription(&handle);
+                    }
+                }
+            }
+        }
     }
 
     #[tracing::instrument(skip(self))]

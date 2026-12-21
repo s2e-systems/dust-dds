@@ -727,7 +727,7 @@ pub struct DomainParticipantEntity {
     pub ignored_participants: BTreeSet<InstanceHandle>,
     pub ignored_publications: BTreeSet<InstanceHandle>,
     pub ignored_subscriptions: BTreeSet<InstanceHandle>,
-    pub _ignored_topic_list: BTreeSet<InstanceHandle>,
+    pub ignored_topics: BTreeSet<InstanceHandle>,
     pub listener_sender: Option<MpscSender<ListenerMail>>,
     pub listener_mask: StatusMask,
     pub find_topic_sender_list: Vec<FindTopicNotification>,
@@ -773,13 +773,27 @@ impl DomainParticipantEntity {
             .retain(|x| &x.dds_publication_data.key().value != discovered_writer_handle.as_ref());
     }
 
+    pub fn is_topic_ignored(&self, topic_name: &str) -> bool {
+        self.discovered_topic_list.iter().any(|t| {
+            t.name() == topic_name
+                && self
+                    .ignored_topics
+                    .contains(&InstanceHandle::new(t.key().value))
+        }) || self.locally_created_topic_list.iter().any(|t| {
+            t.topic_name.as_ref() == topic_name && self.ignored_topics.contains(&t.instance_handle)
+        })
+    }
+
     pub fn get_discovered_topic_data(
         &self,
         topic_handle: &InstanceHandle,
     ) -> Option<&TopicBuiltinTopicData> {
+        if self.ignored_topics.contains(topic_handle) {
+            return None;
+        }
         self.discovered_topic_list
             .iter()
-            .find(|x| &x.key().value == topic_handle.as_ref())
+            .find(|x| &x.key().value == topic_handle.as_ref() && !self.is_topic_ignored(x.name()))
     }
 
     pub fn find_topic(
@@ -793,10 +807,13 @@ impl DomainParticipantEntity {
             .find(|x| x.topic_name.as_ref() == topic_name)
         {
             Some((topic.instance_handle, topic.type_name.to_string()))
-        } else if let Some(discovered_topic_data) = self
-            .discovered_topic_list
-            .iter()
-            .find(|&discovered_topic_data| discovered_topic_data.name() == topic_name)
+        } else if let Some(discovered_topic_data) =
+            self.discovered_topic_list
+                .iter()
+                .find(|&discovered_topic_data| {
+                    discovered_topic_data.name() == topic_name
+                        && !self.is_topic_ignored(discovered_topic_data.name())
+                })
         {
             let qos = TopicQos {
                 topic_data: discovered_topic_data.topic_data().clone(),

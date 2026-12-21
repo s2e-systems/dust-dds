@@ -97,11 +97,14 @@ impl DcpsDomainParticipant {
             DomainParticipantMail::IgnoreParticipant(p) => {
                 DcpsReply::Ok(self.ignore_participant(&p.handle, now))
             }
+            DomainParticipantMail::IgnoreTopic(p) => {
+                DcpsReply::Ok(self.ignore_topic(&p.handle, now))
+            }
             DomainParticipantMail::IgnoreSubscription(p) => {
                 DcpsReply::Ok(self.ignore_subscription(&p.handle))
             }
             DomainParticipantMail::IgnorePublication(p) => {
-                DcpsReply::Ok(self.ignore_publication(&p.handle))
+                DcpsReply::Ok(self.ignore_publication(&p.handle, now))
             }
             DomainParticipantMail::DeleteContainedEntities(_) => DcpsReply::Ok(
                 self.delete_participant_contained_entities(now, transport_participant),

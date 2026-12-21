@@ -857,8 +857,19 @@ impl DcpsDomainParticipant {
                     let instance_handle = InstanceHandle::new(
                         discovered_topic_data.topic_builtin_topic_data.key.value,
                     );
+                    let topic_name =
+                        String::from(discovered_topic_data.topic_builtin_topic_data.name());
                     self.domain_participant
                         .add_discovered_topic(discovered_topic_data.topic_builtin_topic_data);
+                    if self
+                        .domain_participant
+                        .ignored_topics
+                        .contains(&instance_handle)
+                        || self.domain_participant.is_topic_ignored(&topic_name)
+                    {
+                        self.remove_discovered_topic_endpoints(&topic_name, reception_timestamp);
+                        continue;
+                    }
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_topic_reader
@@ -1280,6 +1291,16 @@ impl DcpsDomainParticipant {
 
             let publication_builtin_topic_data = &discovered_writer_data.dds_publication_data;
             let instance_handle = InstanceHandle::new(publication_builtin_topic_data.key().value);
+            if self
+                .domain_participant
+                .ignored_publications
+                .contains(&instance_handle)
+                || self
+                    .domain_participant
+                    .is_topic_ignored(publication_builtin_topic_data.topic_name())
+            {
+                return None;
+            }
             if !self
                 .domain_participant
                 .discovered_topic_list
@@ -1369,6 +1390,16 @@ impl DcpsDomainParticipant {
 
             let instance_handle =
                 InstanceHandle::new(discovered_reader_data.dds_subscription_data.key().value);
+            if self
+                .domain_participant
+                .ignored_subscriptions
+                .contains(&instance_handle)
+                || self
+                    .domain_participant
+                    .is_topic_ignored(discovered_reader_data.dds_subscription_data.topic_name())
+            {
+                return None;
+            }
             if !self
                 .domain_participant
                 .discovered_topic_list
