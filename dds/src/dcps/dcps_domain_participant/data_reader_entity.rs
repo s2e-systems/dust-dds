@@ -16,8 +16,17 @@ use crate::{
         status::SampleRejectedStatusKind,
         time::{Duration, DurationKind, TIME_INVALID_NSEC, TIME_INVALID_SEC, Time},
     },
-    rtps::types::ChangeKind,
-    transport::types::Guid,
+    rtps::{
+        cache_change::CacheChangeRead,
+        stateful_reader::RtpsStatefulReader,
+        stateless_reader::RtpsStatelessReader,
+        types::{ChangeKind, ReliabilityKind, WriterProxy},
+    },
+    rtps_messages::{
+        submessages::{data::DataSubmessage, data_frag::DataFragSubmessage},
+        types::Time as RtpsTime,
+    },
+    transport::types::{ENTITYID_UNKNOWN, Guid, GuidPrefix},
     xtypes::{dynamic_type::DynamicType, type_support::TypeSupport},
 };
 use alloc::{string::ToString, sync::Arc, vec::Vec};
@@ -276,6 +285,199 @@ pub struct DataReaderEntity<T> {
     pub instances: Vec<InstanceState>,
     pub instance_ownership: Vec<InstanceOwnership>,
     pub transport_reader: T,
+    /// History cache of changes received by this reader (including out-of-order changes
+    /// buffered above a writer proxy's `available_changes_max`).
+    pub changes: Vec<CacheChangeRead>,
+}
+
+impl DataReaderEntity<RtpsStatelessReader> {
+    #[tracing::instrument(skip(self))]
+    pub fn on_data_submessage(
+        &mut self,
+        data_submessage: &DataSubmessage<'_>,
+        source_guid_prefix: GuidPrefix,
+        source_timestamp: Option<RtpsTime>,
+    ) {
+        let guid = self.transport_reader.guid();
+        if data_submessage.reader_id() == ENTITYID_UNKNOWN
+            || data_submessage.reader_id() == guid.entity_id()
+        {
+            if let Ok(change) = CacheChangeRead::try_from_data_submessage(
+                data_submessage,
+                source_guid_prefix,
+                source_timestamp,
+            ) {
+                tracing::trace!(guid=?guid, "Change pushed into history cache");
+                self.changes.push(change);
+            }
+        }
+    }
+}
+
+impl DataReaderEntity<RtpsStatefulReader> {
+    fn insert_change(changes: &mut Vec<CacheChangeRead>, change: CacheChangeRead) {
+        if let Some(pos) = changes.iter().position(|c| {
+            c.writer_guid == change.writer_guid && c.sequence_number > change.sequence_number
+        }) {
+            changes.insert(pos, change);
+        } else {
+            changes.push(change);
+        }
+    }
+
+    pub fn add_matched_writer(&mut self, writer_proxy: &WriterProxy) {
+        if let Some(avail) = self.transport_reader.add_matched_writer(writer_proxy) {
+            let guid = writer_proxy.remote_writer_guid;
+            self.changes
+                .retain(|c| c.writer_guid != guid || c.sequence_number <= avail);
+        }
+    }
+
+    pub fn delete_matched_writer(&mut self, writer_guid: Guid) {
+        if let Some(avail) = self.transport_reader.delete_matched_writer(writer_guid) {
+            self.changes
+                .retain(|c| c.writer_guid != writer_guid || c.sequence_number <= avail);
+        }
+    }
+
+    pub fn has_available_changes(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|c| self.transport_reader.is_change_available(c))
+    }
+
+    pub fn available_changes(&self) -> impl Iterator<Item = &CacheChangeRead> {
+        self.changes
+            .iter()
+            .filter(|c| self.transport_reader.is_change_available(c))
+    }
+
+    pub fn available_changes_from(&self, start: usize) -> impl Iterator<Item = &CacheChangeRead> {
+        self.changes
+            .get(start..)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|c| self.transport_reader.is_change_available(c))
+    }
+
+    pub fn changes_len(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub fn get_available_change(&self, index: usize) -> Option<&CacheChangeRead> {
+        let change = self.changes.get(index)?;
+        self.transport_reader
+            .is_change_available(change)
+            .then_some(change)
+    }
+
+    pub fn remove_change(&mut self, index: usize) -> CacheChangeRead {
+        self.changes.remove(index)
+    }
+
+    pub fn pop_available_change(&mut self) -> Option<CacheChangeRead> {
+        let pos = self
+            .changes
+            .iter()
+            .position(|c| self.transport_reader.is_change_available(c))?;
+        Some(self.changes.remove(pos))
+    }
+
+    pub fn clear_available_changes(&mut self) {
+        let transport_reader = &self.transport_reader;
+        self.changes
+            .retain(|c| !transport_reader.is_change_available(c));
+    }
+
+    pub fn retain_available_changes<F>(&mut self, mut f: F)
+    where
+        F: FnMut(&CacheChangeRead) -> bool,
+    {
+        let transport_reader = &self.transport_reader;
+        self.changes
+            .retain(|c| !transport_reader.is_change_available(c) || f(c));
+    }
+
+    pub fn on_data_submessage(
+        &mut self,
+        data_submessage: &DataSubmessage<'_>,
+        source_guid_prefix: GuidPrefix,
+        source_timestamp: Option<RtpsTime>,
+    ) {
+        let writer_guid = Guid::new(source_guid_prefix, data_submessage.writer_id());
+        let sequence_number = data_submessage.writer_sn();
+        let reliability = self.transport_reader.reliability();
+        if let Some(writer_proxy) = self.transport_reader.matched_writer_lookup(writer_guid) {
+            match reliability {
+                ReliabilityKind::BestEffort => {
+                    let expected_seq_num = writer_proxy.available_changes_max() + 1;
+                    if sequence_number >= expected_seq_num {
+                        if sequence_number > expected_seq_num {
+                            writer_proxy.lost_changes_update(sequence_number);
+                        }
+                        writer_proxy.received_change_set(sequence_number);
+
+                        if let Ok(change) = CacheChangeRead::try_from_data_submessage(
+                            data_submessage,
+                            source_guid_prefix,
+                            source_timestamp,
+                        ) {
+                            Self::insert_change(&mut self.changes, change);
+                        }
+                    }
+                }
+                ReliabilityKind::Reliable => {
+                    if writer_proxy.can_accept_change(sequence_number) {
+                        writer_proxy.received_change_set(sequence_number);
+
+                        if let Ok(change) = CacheChangeRead::try_from_data_submessage(
+                            data_submessage,
+                            source_guid_prefix,
+                            source_timestamp,
+                        ) {
+                            Self::insert_change(&mut self.changes, change);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn on_data_frag_submessage(
+        &mut self,
+        data_frag_submessage: &DataFragSubmessage,
+        source_guid_prefix: GuidPrefix,
+        source_timestamp: Option<RtpsTime>,
+    ) {
+        let writer_guid = Guid::new(source_guid_prefix, data_frag_submessage.writer_id());
+        let sequence_number = data_frag_submessage.writer_sn();
+        let reliability = self.transport_reader.reliability();
+        if let Some(writer_proxy) = self.transport_reader.matched_writer_lookup(writer_guid) {
+            let accepted = match reliability {
+                ReliabilityKind::BestEffort => {
+                    let expected_seq_num = writer_proxy.available_changes_max() + 1;
+                    sequence_number >= expected_seq_num
+                }
+                ReliabilityKind::Reliable => writer_proxy.can_accept_change(sequence_number),
+            };
+
+            if accepted {
+                writer_proxy.push_data_frag(data_frag_submessage.clone());
+
+                if let Some(change) =
+                    writer_proxy.reconstruct_data_from_frag(sequence_number, source_timestamp)
+                {
+                    if reliability == ReliabilityKind::BestEffort
+                        && sequence_number > writer_proxy.available_changes_max() + 1
+                    {
+                        writer_proxy.lost_changes_update(sequence_number);
+                    }
+                    writer_proxy.received_change_set(sequence_number);
+                    Self::insert_change(&mut self.changes, change);
+                }
+            }
+        }
+    }
 }
 
 impl<T> DataReaderEntity<T> {
@@ -295,6 +497,7 @@ impl<T> DataReaderEntity<T> {
             instances: Vec::new(),
             instance_ownership: Vec::new(),
             transport_reader,
+            changes: Vec::new(),
         }
     }
 

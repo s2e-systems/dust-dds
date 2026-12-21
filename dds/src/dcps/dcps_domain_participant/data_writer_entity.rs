@@ -15,7 +15,8 @@ use crate::{
     },
     rtps::{
         cache_change::CacheChangeWrite,
-        types::{ChangeKind, OriginalWriterInfo, SequenceNumber, TopicKind},
+        stateful_writer::RtpsStatefulWriter,
+        types::{ChangeKind, OriginalWriterInfo, ReaderProxy, SequenceNumber, TopicKind},
     },
     rtps_messages::submessage_elements::ParameterListWrite,
     xtypes::{
@@ -42,6 +43,7 @@ pub struct IncompatibleSubscriptions {
 pub struct DataWriterEntity<T> {
     pub instance_handle: InstanceHandle,
     pub transport_writer: T,
+    pub changes: Vec<CacheChangeWrite>,
     pub topic_name: Arc<str>,
     pub enabled: bool,
     pub last_change_sequence_number: i64,
@@ -50,6 +52,35 @@ pub struct DataWriterEntity<T> {
     pub key_holder_type: KeyHolderType,
     pub is_in_coherent_set: bool,
     pub first_coherent_sequence_number: Option<SequenceNumber>,
+}
+
+impl<T> DataWriterEntity<T> {
+    pub fn add_change(&mut self, cache_change: CacheChangeWrite) {
+        self.last_change_sequence_number = self
+            .last_change_sequence_number
+            .max(cache_change.sequence_number);
+        self.changes.push(cache_change);
+    }
+
+    pub fn changes(&self) -> &[CacheChangeWrite] {
+        &self.changes
+    }
+
+    pub fn changes_mut(&mut self) -> &mut Vec<CacheChangeWrite> {
+        &mut self.changes
+    }
+}
+
+impl DataWriterEntity<RtpsStatefulWriter> {
+    pub fn add_matched_reader(&mut self, reader_proxy: ReaderProxy) {
+        self.transport_writer
+            .add_matched_reader(reader_proxy, self.last_change_sequence_number);
+    }
+
+    pub fn time_until_next_heartbeat(&self, now: Time) -> Option<Duration> {
+        self.transport_writer
+            .time_until_next_heartbeat(&self.changes, now)
+    }
 }
 
 impl<T: RtpsWriter> DataWriterEntity<T> {
@@ -63,6 +94,7 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
         Self {
             instance_handle,
             transport_writer,
+            changes: Vec::new(),
             topic_name,
             enabled: false,
             last_change_sequence_number: 0,
@@ -220,13 +252,14 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
                     break;
                 }
                 instance_info.samples.pop_front();
-                self.transport_writer.remove_change(oldest_seq_num);
+                self.changes
+                    .retain(|cc| cc.sequence_number != oldest_seq_num);
             }
         }
 
         instance_info.samples.push_back(change.sequence_number);
 
-        self.transport_writer.add_change(change);
+        self.add_change(change);
 
         Ok(())
     }
@@ -283,7 +316,7 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
             },
             data_value: serialized_key.into(),
         };
-        self.transport_writer.add_change(cache_change);
+        self.add_change(cache_change);
 
         Ok(())
     }
@@ -387,7 +420,7 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
             },
             data_value: serialized_key.into(),
         };
-        self.transport_writer.add_change(cache_change);
+        self.add_change(cache_change);
         Ok(())
     }
 }

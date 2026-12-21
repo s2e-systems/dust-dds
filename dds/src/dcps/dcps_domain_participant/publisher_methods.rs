@@ -384,10 +384,12 @@ impl DcpsDomainParticipant {
                                     },
                                     data_value: Arc::from([]),
                                 };
-                                writer.transport_writer.add_change(change);
-                                writer
-                                    .transport_writer
-                                    .write_message(transport_participant, now);
+                                writer.add_change(change);
+                                crate::dcps::dcps_domain_participant::communication_methods::write_stateful_writer_messages(
+                                    writer,
+                                    now,
+                                    transport_participant,
+                                );
                             }
                             writer.is_in_coherent_set = false;
                             writer.first_coherent_sequence_number = None;
@@ -453,10 +455,12 @@ impl DcpsDomainParticipant {
                                     },
                                     data_value: Arc::from([]),
                                 };
-                                writer.transport_writer.add_change(change);
-                                writer
-                                    .transport_writer
-                                    .write_message(transport_participant, now);
+                                writer.add_change(change);
+                                crate::dcps::dcps_domain_participant::communication_methods::write_stateful_writer_messages(
+                                    writer,
+                                    now,
+                                    transport_participant,
+                                );
                                 writer.is_in_coherent_set = false;
                                 writer.first_coherent_sequence_number = None;
                                 writer.prune_obsolete_changes();
