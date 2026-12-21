@@ -9,6 +9,9 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+/// Most payload bytes resent in one repair round; see `write_reader_proxy_reliable`.
+pub const REPAIR_BURST_BYTES: usize = 64 * 1024;
+
 pub struct RtpsStatefulWriter {
     guid: Guid,
     matched_readers: Vec<RtpsReaderProxy>,

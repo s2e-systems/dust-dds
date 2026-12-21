@@ -51,7 +51,7 @@ use crate::{
         message_receiver::MessageReceiver,
         reader_proxy::RtpsReaderProxy,
         stateful_reader::RtpsStatefulReader,
-        stateful_writer::RtpsStatefulWriter,
+        stateful_writer::{REPAIR_BURST_BYTES, RtpsStatefulWriter},
         stateless_writer::RtpsStatelessWriter,
         types::{
             ChangeKind, PROTOCOLVERSION, ReliabilityKind, SEQUENCENUMBER_UNKNOWN, TopicKind,
@@ -3411,14 +3411,26 @@ fn write_reader_proxy_reliable<Crypto: Cryptographic>(
     // one with an ACKNACK, and the writer resend the whole requested set for every
     // ACKNACK: after one loss under sustained load, the repairs fed on themselves and
     // throughput collapsed.
+    //
+    // A repair round sends at most REPAIR_BURST_BYTES of payload (and at least one
+    // change). The rest of the requests are dropped: the HEARTBEAT that ends the round
+    // makes the reader request what it still misses (RTPS 2.5 §8.4.15.1). Without
+    // this bound, one ACKNACK for a full history could exceed the reader's socket
+    // receive buffer and lose most of the repair again.
     let mut repaired = false;
+    let mut repair_bytes = 0;
     if !reader_proxy.requested_changes().is_empty() {
         while let Some(next_requested_change_seq_num) = reader_proxy.next_requested_change() {
+            if repair_bytes >= REPAIR_BURST_BYTES {
+                reader_proxy.clear_requested_changes();
+                break;
+            }
             repaired = true;
             if let Some(cache_change) = changes.iter().find(|cc| {
                 cc.sequence_number == next_requested_change_seq_num
                     && next_requested_change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
             }) {
+                repair_bytes += cache_change.data_value.len();
                 send_writer_cache_change_secure(
                     local_writer_guid,
                     reader_proxy,
@@ -3460,17 +3472,22 @@ fn write_reader_proxy_reliable<Crypto: Cryptographic>(
         }
     }
 
-    // Fragment repairs share the round's closing HEARTBEAT, which makes the reader
-    // send a NACK_FRAG for what it still misses.
+    // Fragment repairs share the round's budget and its closing HEARTBEAT, which
+    // makes the reader send a NACK_FRAG for what it still misses.
     if !reader_proxy.requested_fragments().is_empty() {
         while let Some((change_seq_num, request_fragment_number)) =
             reader_proxy.next_requested_fragment()
         {
+            if repair_bytes >= REPAIR_BURST_BYTES {
+                reader_proxy.clear_requested_fragments();
+                break;
+            }
             repaired = true;
             if let Some(cache_change) = changes.iter().find(|cc| {
                 cc.sequence_number == change_seq_num
                     && change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
             }) {
+                repair_bytes += data_max_size_serialized;
                 let encoded_payload_pair =
                     if is_payload_protected && !cache_change.data_value.is_empty() {
                         let Some(crypto) = crypto_plugin.as_deref_mut() else {
@@ -4150,5 +4167,68 @@ mod tests {
             transport.sent(),
             [Data, DataFrag, DataFrag, DataFrag, Data, Heartbeat]
         );
+    }
+
+    fn count(sent: &[RecordedSubmessage], kind: RecordedSubmessage) -> usize {
+        sent.iter().filter(|s| **s == kind).count()
+    }
+
+    #[test]
+    fn fragment_repair_round_is_bounded_and_ends_with_a_heartbeat() {
+        let data_max_size_serialized = 500;
+        let mut writer = reliable_writer(data_max_size_serialized);
+        // 400 fragments of 500 bytes.
+        writer.add_change(change(1, 200_000));
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut MockTransport::default());
+
+        // The reader misses 256 fragments, 128 kB.
+        let nackfrag = NackFragSubmessage::new(
+            READER_ID,
+            WRITER_ID,
+            1,
+            FragmentNumberSet::new(1, 1..=256),
+            1,
+        );
+        writer
+            .transport_writer
+            .on_nack_frag_submessage_received(&nackfrag, READER_GUID_PREFIX);
+        let mut repair = MockTransport::default();
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut repair);
+        let sent = repair.sent();
+        assert_eq!(
+            count(&sent, RecordedSubmessage::DataFrag),
+            REPAIR_BURST_BYTES.div_ceil(data_max_size_serialized)
+        );
+        assert_eq!(sent.last(), Some(&RecordedSubmessage::Heartbeat));
+
+        // The rest were dropped, not left queued for the next send.
+        let mut later = MockTransport::default();
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut later);
+        assert_eq!(count(&later.sent(), RecordedSubmessage::DataFrag), 0);
+    }
+
+    #[test]
+    fn repair_round_is_bounded() {
+        let mut writer = reliable_writer(65000);
+        for sequence_number in 1..=10 {
+            writer.add_change(change(sequence_number, 20_000));
+        }
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut MockTransport::default());
+
+        // The reader lost everything: 200 kB requested at once.
+        acknack(&mut writer, 1, 1..=10, 1);
+        let mut repair = MockTransport::default();
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut repair);
+
+        // 64 KiB worth (four changes of 20 kB), then the HEARTBEAT that makes the reader
+        // ask for the rest.
+        let sent = repair.sent();
+        assert_eq!(count(&sent, RecordedSubmessage::Data), 4);
+        assert_eq!(count(&sent, RecordedSubmessage::Heartbeat), 1);
+
+        // The rest were dropped, not left queued for the next send.
+        let mut later = MockTransport::default();
+        write_stateful_writer_messages(&mut writer, Time::new(1, 0), &mut later);
+        assert_eq!(count(&later.sent(), RecordedSubmessage::Data), 0);
     }
 }

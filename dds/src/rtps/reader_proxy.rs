@@ -220,6 +220,12 @@ impl RtpsReaderProxy {
         self.next_unsent_change(writer_history_cache).is_some()
     }
 
+    /// Forget the changes still requested. The reader requests them again if it still
+    /// misses them (RTPS 2.5 §8.4.15.1).
+    pub fn clear_requested_changes(&mut self) {
+        self.requested_changes.clear();
+    }
+
     pub fn requested_changes(&self) -> &[SequenceNumber] {
         &self.requested_changes
     }
@@ -249,6 +255,11 @@ impl RtpsReaderProxy {
 
     pub fn requested_fragments(&self) -> &[(SequenceNumber, FragmentNumber)] {
         &self.requested_fragments
+    }
+
+    /// Forget the fragments still requested, like [`Self::clear_requested_changes`].
+    pub fn clear_requested_fragments(&mut self) {
+        self.requested_fragments.clear();
     }
 
     pub fn requested_fragments_set(
