@@ -16,8 +16,8 @@ use crate::{
             },
         },
         dcps_domain_participant::{
-            data_reader_entity::SampleList, participant_entity::DcpsDomainParticipant,
-            topic_entity::get_topic_type_support,
+            crypto_methods::CryptoHandles, data_reader_entity::SampleList,
+            participant_entity::DcpsDomainParticipant, topic_entity::get_topic_type_support,
         },
         listeners::data_reader_listener::DcpsDataReaderListener,
         status_mask::StatusMask,
@@ -32,7 +32,7 @@ use crate::{
         time::Time,
     },
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{access_control::AccessControl, cryptographic::Cryptographic},
     xtypes::{
         deserializer::deserialize_top_level_type,
         dynamic_type::{DynamicData, DynamicType},
@@ -353,11 +353,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn set_data_reader_qos<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         subscriber_handle: &InstanceHandle,
@@ -369,6 +372,8 @@ impl DcpsDomainParticipant {
         mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let domain_id = self.domain_participant.domain_id;
         let Some(subscriber) = self
@@ -537,8 +542,19 @@ impl DcpsDomainParticipant {
                                         to_unmatch.push(InstanceHandle::new(pub_data.key().value));
                                     }
                                 }
+                                let local_reader_guid = data_reader.transport_reader.guid();
                                 for handle in to_unmatch {
                                     data_reader.remove_matched_publication(&handle, now);
+                                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                                        Self::unregister_matched_user_datawriter_crypto(
+                                            Some(local_reader_guid),
+                                            crate::transport::types::Guid::from(<[u8; 16]>::from(
+                                                handle,
+                                            )),
+                                            crypto,
+                                            crypto_handles,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -661,11 +677,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn enable_data_reader<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         subscriber_handle: &InstanceHandle,
@@ -676,6 +695,8 @@ impl DcpsDomainParticipant {
         access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let Some(subscriber) = self
             .domain_participant
@@ -704,9 +725,12 @@ impl DcpsDomainParticipant {
             );
             self.process_discovered_writers(
                 now,
+                transport_participant,
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             );
         }
         Ok(())

@@ -2,12 +2,14 @@ use alloc::boxed::Box;
 
 use crate::{
     dcps::{
-        dcps_domain_participant::participant_entity::DcpsDomainParticipant,
+        dcps_domain_participant::{
+            crypto_methods::CryptoHandles, participant_entity::DcpsDomainParticipant,
+        },
         dcps_mail::{DcpsReply, DomainParticipantMail},
     },
     infrastructure::{error::DdsError, time::Time},
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{access_control::AccessControl, cryptographic::Cryptographic},
     transport::interface::RtpsParticipant,
 };
 
@@ -16,6 +18,7 @@ impl DcpsDomainParticipant {
     pub fn handle<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         message: DomainParticipantMail,
@@ -25,6 +28,8 @@ impl DcpsDomainParticipant {
         access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DcpsReply {
         match message {
             // Participant
@@ -104,21 +109,32 @@ impl DcpsDomainParticipant {
             DomainParticipantMail::LookupTopicdescription(p) => {
                 DcpsReply::TopicDescription(self.lookup_topicdescription(p.topic_name))
             }
-            DomainParticipantMail::IgnoreParticipant(p) => {
-                DcpsReply::Ok(self.ignore_participant(&p.handle, now))
-            }
+            DomainParticipantMail::IgnoreParticipant(p) => DcpsReply::Ok(self.ignore_participant(
+                &p.handle,
+                now,
+                crypto_plugin,
+                crypto_handles,
+            )),
             DomainParticipantMail::IgnoreTopic(p) => {
                 DcpsReply::Ok(self.ignore_topic(&p.handle, now))
             }
             DomainParticipantMail::IgnoreSubscription(p) => {
-                DcpsReply::Ok(self.ignore_subscription(&p.handle))
+                DcpsReply::Ok(self.ignore_subscription(&p.handle, crypto_plugin, crypto_handles))
             }
-            DomainParticipantMail::IgnorePublication(p) => {
-                DcpsReply::Ok(self.ignore_publication(&p.handle, now))
+            DomainParticipantMail::IgnorePublication(p) => DcpsReply::Ok(self.ignore_publication(
+                &p.handle,
+                now,
+                crypto_plugin,
+                crypto_handles,
+            )),
+            DomainParticipantMail::DeleteContainedEntities(_) => {
+                DcpsReply::Ok(self.delete_participant_contained_entities(
+                    now,
+                    transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
+                ))
             }
-            DomainParticipantMail::DeleteContainedEntities(_) => DcpsReply::Ok(
-                self.delete_participant_contained_entities(now, transport_participant),
-            ),
             DomainParticipantMail::SetDefaultPublisherQos(p) => {
                 DcpsReply::Ok(self.set_default_publisher_qos(*p.qos))
             }
@@ -210,6 +226,8 @@ impl DcpsDomainParticipant {
                     access_control_plugin,
                     permissions_handle,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 ))
             }
             DomainParticipantMail::DeleteDataWriter(p) => DcpsReply::Ok(self.delete_data_writer(
@@ -217,6 +235,8 @@ impl DcpsDomainParticipant {
                 &p.datawriter_handle,
                 now,
                 transport_participant,
+                crypto_plugin,
+                crypto_handles,
             )),
             DomainParticipantMail::BeginCoherentChanges(p) => {
                 DcpsReply::Ok(self.begin_coherent_changes(&p.publisher_handle))
@@ -261,6 +281,8 @@ impl DcpsDomainParticipant {
                     access_control_plugin,
                     permissions_handle,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 ))
             }
             DomainParticipantMail::DeleteDataReader(p) => DcpsReply::Ok(self.delete_data_reader(
@@ -268,6 +290,8 @@ impl DcpsDomainParticipant {
                 &p.datareader_handle,
                 now,
                 transport_participant,
+                crypto_plugin,
+                crypto_handles,
             )),
             DomainParticipantMail::LookupDataReader(p) => DcpsReply::OptionInstanceHandle(
                 self.lookup_data_reader(&p.subscriber_handle, p.topic_name),
@@ -398,6 +422,8 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )),
             DomainParticipantMail::SetDataWriterQos(m) => DcpsReply::Ok(self.set_data_writer_qos(
                 &m.publisher_handle,
@@ -409,6 +435,8 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )),
 
             // Reader
@@ -421,6 +449,8 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )),
             DomainParticipantMail::Read(p) => DcpsReply::Samples(self.read(
                 &p.subscriber_handle,
@@ -493,6 +523,8 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )),
             DomainParticipantMail::GetDataReaderQos(m) => DcpsReply::DataReaderQos(
                 self.get_data_reader_qos(&m.subscriber_handle, &m.data_reader_handle)

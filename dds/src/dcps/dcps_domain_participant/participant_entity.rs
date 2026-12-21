@@ -196,6 +196,8 @@ pub struct DcpsParticipantSecurityInfo {
     pub algorithm_info: ParticipantSecurityAlgorithmInfo,
     pub pending_auth_requests: Vec<(GuidPrefix, AuthRequestMessageToken)>,
     pub next_auth_message_seq: i64,
+    pub pending_volatile_crypto_messages: Vec<ParticipantGenericMessage>,
+    pub next_volatile_message_seq: i64,
 }
 
 pub struct DcpsDomainParticipant {
@@ -519,6 +521,7 @@ impl DcpsDomainParticipant {
     pub fn handle_timed_event<
         Auth: Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
     >(
         &mut self,
         event: TimedEvent,
@@ -530,6 +533,10 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) {
         match event {
             TimedEvent::AnnounceParticipant => {
@@ -548,13 +555,19 @@ impl DcpsDomainParticipant {
                     local_identity_handle,
                     access_control_plugin,
                     remote_handles,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             TimedEvent::RemoveStaleParticipant { handle } => {
+                let prefix = crate::transport::types::Guid::from(<[u8; 16]>::from(handle)).prefix();
                 crate::dcps::dcps_domain_participant::security_methods::remove_remote_handles(
                     remote_handles,
-                    crate::transport::types::Guid::from(<[u8; 16]>::from(handle)).prefix(),
+                    prefix,
                 );
+                if let Some(crypto) = crypto_plugin {
+                    self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
+                }
                 self.remove_discovered_participant(&handle, now);
                 self.process_pending_write_samples(now, transport_participant);
                 self.write_messages(now, transport_participant);

@@ -822,3 +822,571 @@ impl AccessControl for StubAccessControl {
         Ok(())
     }
 }
+
+#[derive(Default)]
+#[allow(clippy::type_complexity)]
+pub struct StubCryptographic {
+    pub next_handle: u64,
+    pub register_local_participant_fn: Option<
+        Box<
+            dyn FnMut(
+                    &[dust_dds::rtps::types::Property],
+                    &ParticipantSecurityConfig,
+                ) -> Result<
+                    dust_dds::security::plugins::cryptographic::RegisterLocalParticipantOut<u64>,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub register_matched_remote_participant_fn:
+        Option<Box<dyn FnMut(&u64) -> Result<u64, SecurityException> + Send>>,
+    pub register_local_datawriter_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &[dust_dds::rtps::types::Property],
+                    &EndpointSecurityConfig,
+                    Guid,
+                ) -> Result<
+                    dust_dds::security::plugins::cryptographic::RegisterLocalDatawriterOut<u64>,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub register_matched_remote_datareader_fn:
+        Option<Box<dyn FnMut(&u64, &u64, bool) -> Result<u64, SecurityException> + Send>>,
+    pub register_local_datareader_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &[dust_dds::rtps::types::Property],
+                    &EndpointSecurityConfig,
+                    Guid,
+                ) -> Result<
+                    dust_dds::security::plugins::cryptographic::RegisterLocalDatareaderOut<u64>,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub register_matched_remote_datawriter_fn:
+        Option<Box<dyn FnMut(&u64, &u64) -> Result<u64, SecurityException> + Send>>,
+    pub unregister_participant_fn:
+        Option<Box<dyn FnMut(u64) -> Result<(), SecurityException> + Send>>,
+    pub unregister_datawriter_fn:
+        Option<Box<dyn FnMut(u64) -> Result<(), SecurityException> + Send>>,
+    pub unregister_datareader_fn:
+        Option<Box<dyn FnMut(u64) -> Result<(), SecurityException> + Send>>,
+    pub create_local_participant_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+                ) -> Result<
+                    dust_dds::security::types::ParticipantCryptoTokenSeq,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub set_remote_participant_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::ParticipantCryptoTokenSeq,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub create_local_datawriter_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+                ) -> Result<
+                    dust_dds::security::types::DatawriterCryptoTokenSeq,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub set_remote_datawriter_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::DatawriterCryptoTokenSeq,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub create_local_datareader_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+                ) -> Result<
+                    dust_dds::security::types::DatareaderCryptoTokenSeq,
+                    SecurityException,
+                > + Send,
+        >,
+    >,
+    pub set_remote_datareader_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(
+                    &u64,
+                    &u64,
+                    dust_dds::security::types::DatareaderCryptoTokenSeq,
+                ) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+    pub return_crypto_tokens_fn: Option<
+        Box<
+            dyn FnMut(dust_dds::security::types::CryptoTokenSeq) -> Result<(), SecurityException>
+                + Send,
+        >,
+    >,
+}
+
+impl StubCryptographic {
+    fn alloc_handle(&mut self) -> u64 {
+        self.next_handle += 1;
+        self.next_handle
+    }
+}
+
+impl dust_dds::security::plugins::cryptographic::Cryptographic for StubCryptographic {}
+
+impl dust_dds::security::plugins::cryptographic::CryptoKeyFactory for StubCryptographic {
+    type ParticipantCryptoHandle = u64;
+    type DatawriterCryptoHandle = u64;
+    type DatareaderCryptoHandle = u64;
+
+    fn register_local_participant<'a, A, C>(
+        &mut self,
+        _auth_plugin: &mut A,
+        _access_control_plugin: &mut C,
+        _participant_identity: &A::IdentityHandle,
+        _participant_permissions: &C::PermissionsHandle,
+        participant_properties: impl Iterator<Item = &'a dust_dds::rtps::types::Property>,
+        participant_security_config: &ParticipantSecurityConfig,
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::RegisterLocalParticipantOut<
+            Self::ParticipantCryptoHandle,
+        >,
+        SecurityException,
+    >
+    where
+        A: Authentication,
+        C: AccessControl,
+    {
+        let props: Vec<dust_dds::rtps::types::Property> = participant_properties.cloned().collect();
+        if let Some(ref mut f) = self.register_local_participant_fn {
+            f(&props, participant_security_config)
+        } else {
+            Ok(
+                dust_dds::security::plugins::cryptographic::RegisterLocalParticipantOut {
+                    participant_crypto_handle: self.alloc_handle(),
+                    adjusted_algorithm_info: participant_security_config.algorithm_info,
+                },
+            )
+        }
+    }
+
+    fn register_matched_remote_participant<A, C>(
+        &mut self,
+        local_participant_crypto_handle: &Self::ParticipantCryptoHandle,
+        _remote_participant_identity: &A::IdentityHandle,
+        _remote_participant_permissions: &C::PermissionsHandle,
+        _shared_secret: &A::SharedSecretHandle,
+    ) -> Result<Self::ParticipantCryptoHandle, SecurityException>
+    where
+        A: Authentication,
+        C: AccessControl,
+    {
+        if let Some(ref mut f) = self.register_matched_remote_participant_fn {
+            f(local_participant_crypto_handle)
+        } else {
+            Ok(self.alloc_handle())
+        }
+    }
+
+    fn register_local_datawriter(
+        &mut self,
+        participant_crypto: &Self::ParticipantCryptoHandle,
+        local_datawriter_properties: &[dust_dds::rtps::types::Property],
+        datawriter_security_config: &EndpointSecurityConfig,
+        endpoint_guid: Guid,
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::RegisterLocalDatawriterOut<
+            Self::DatawriterCryptoHandle,
+        >,
+        SecurityException,
+    > {
+        if let Some(ref mut f) = self.register_local_datawriter_fn {
+            f(
+                participant_crypto,
+                local_datawriter_properties,
+                datawriter_security_config,
+                endpoint_guid,
+            )
+        } else {
+            Ok(
+                dust_dds::security::plugins::cryptographic::RegisterLocalDatawriterOut {
+                    datawriter_crypto_handle: self.alloc_handle(),
+                    adjusted_algorithm_info: datawriter_security_config.algorithm_info,
+                },
+            )
+        }
+    }
+
+    fn register_matched_remote_datareader<A>(
+        &mut self,
+        local_datawriter_crypto_handle: &Self::DatawriterCryptoHandle,
+        remote_participant_crypto: &Self::ParticipantCryptoHandle,
+        _shared_secret: &A::SharedSecretHandle,
+        relay_only: bool,
+    ) -> Result<Self::DatareaderCryptoHandle, SecurityException>
+    where
+        A: Authentication,
+    {
+        if let Some(ref mut f) = self.register_matched_remote_datareader_fn {
+            f(
+                local_datawriter_crypto_handle,
+                remote_participant_crypto,
+                relay_only,
+            )
+        } else {
+            Ok(self.alloc_handle())
+        }
+    }
+
+    fn register_local_datareader(
+        &mut self,
+        participant_crypto: &Self::ParticipantCryptoHandle,
+        local_datareader_properties: &[dust_dds::rtps::types::Property],
+        datareader_security_config: &EndpointSecurityConfig,
+        endpoint_guid: Guid,
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::RegisterLocalDatareaderOut<
+            Self::DatareaderCryptoHandle,
+        >,
+        SecurityException,
+    > {
+        if let Some(ref mut f) = self.register_local_datareader_fn {
+            f(
+                participant_crypto,
+                local_datareader_properties,
+                datareader_security_config,
+                endpoint_guid,
+            )
+        } else {
+            Ok(
+                dust_dds::security::plugins::cryptographic::RegisterLocalDatareaderOut {
+                    datareader_crypto_handle: self.alloc_handle(),
+                    adjusted_algorithm_info: datareader_security_config.algorithm_info,
+                },
+            )
+        }
+    }
+
+    fn register_matched_remote_datawriter<A>(
+        &mut self,
+        local_datareader_crypto_handle: &Self::DatareaderCryptoHandle,
+        remote_participant_crypto: &Self::ParticipantCryptoHandle,
+        _shared_secret: &A::SharedSecretHandle,
+    ) -> Result<Self::DatawriterCryptoHandle, SecurityException>
+    where
+        A: Authentication,
+    {
+        if let Some(ref mut f) = self.register_matched_remote_datawriter_fn {
+            f(local_datareader_crypto_handle, remote_participant_crypto)
+        } else {
+            Ok(self.alloc_handle())
+        }
+    }
+
+    fn revise_local_entity_keys(
+        &mut self,
+        _participant_crypto_handle: &Self::ParticipantCryptoHandle,
+    ) -> Result<dust_dds::security::types::CryptoTransformKeyRevisionIntHolder, SecurityException>
+    {
+        Ok(1)
+    }
+
+    fn activate_key_revision(
+        &mut self,
+        _participant_crypto_handle: &Self::ParticipantCryptoHandle,
+        _key_revision: dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+    ) -> Result<(), SecurityException> {
+        Ok(())
+    }
+
+    fn unregister_participant(
+        &mut self,
+        participant_crypto_handle: Self::ParticipantCryptoHandle,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.unregister_participant_fn {
+            f(participant_crypto_handle)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn unregister_datawriter(
+        &mut self,
+        datawriter_crypto_handle: Self::DatawriterCryptoHandle,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.unregister_datawriter_fn {
+            f(datawriter_crypto_handle)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn unregister_datareader(
+        &mut self,
+        datareader_crypto_handle: Self::DatareaderCryptoHandle,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.unregister_datareader_fn {
+            f(datareader_crypto_handle)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl dust_dds::security::plugins::cryptographic::CryptoKeyExchange for StubCryptographic {
+    type ParticipantCryptoHandle = u64;
+    type DatawriterCryptoHandle = u64;
+    type DatareaderCryptoHandle = u64;
+
+    fn create_local_participant_crypto_tokens(
+        &mut self,
+        local_participant_crypto: &Self::ParticipantCryptoHandle,
+        remote_participant_crypto: &Self::ParticipantCryptoHandle,
+        key_revision: dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+    ) -> Result<dust_dds::security::types::ParticipantCryptoTokenSeq, SecurityException> {
+        if let Some(ref mut f) = self.create_local_participant_crypto_tokens_fn {
+            f(
+                local_participant_crypto,
+                remote_participant_crypto,
+                key_revision,
+            )
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn set_remote_participant_crypto_tokens(
+        &mut self,
+        local_participant_crypto: &Self::ParticipantCryptoHandle,
+        remote_participant_crypto: &Self::ParticipantCryptoHandle,
+        remote_participant_tokens: dust_dds::security::types::ParticipantCryptoTokenSeq,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.set_remote_participant_crypto_tokens_fn {
+            f(
+                local_participant_crypto,
+                remote_participant_crypto,
+                remote_participant_tokens,
+            )
+        } else {
+            Ok(())
+        }
+    }
+
+    fn create_local_datawriter_crypto_tokens(
+        &mut self,
+        local_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        remote_datareader_crypto: &Self::DatareaderCryptoHandle,
+        key_revision: dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+    ) -> Result<dust_dds::security::types::DatawriterCryptoTokenSeq, SecurityException> {
+        if let Some(ref mut f) = self.create_local_datawriter_crypto_tokens_fn {
+            f(
+                local_datawriter_crypto,
+                remote_datareader_crypto,
+                key_revision,
+            )
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn set_remote_datawriter_crypto_tokens(
+        &mut self,
+        remote_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        local_datareader_crypto: &Self::DatareaderCryptoHandle,
+        remote_datawriter_tokens: dust_dds::security::types::DatawriterCryptoTokenSeq,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.set_remote_datawriter_crypto_tokens_fn {
+            f(
+                remote_datawriter_crypto,
+                local_datareader_crypto,
+                remote_datawriter_tokens,
+            )
+        } else {
+            Ok(())
+        }
+    }
+
+    fn create_local_datareader_crypto_tokens(
+        &mut self,
+        local_datareader_crypto: &Self::DatareaderCryptoHandle,
+        remote_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        key_revision: dust_dds::security::types::CryptoTransformKeyRevisionIntHolder,
+    ) -> Result<dust_dds::security::types::DatareaderCryptoTokenSeq, SecurityException> {
+        if let Some(ref mut f) = self.create_local_datareader_crypto_tokens_fn {
+            f(
+                local_datareader_crypto,
+                remote_datawriter_crypto,
+                key_revision,
+            )
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn set_remote_datareader_crypto_tokens(
+        &mut self,
+        remote_datareader_crypto: &Self::DatareaderCryptoHandle,
+        local_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        remote_datareader_tokens: dust_dds::security::types::DatareaderCryptoTokenSeq,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.set_remote_datareader_crypto_tokens_fn {
+            f(
+                remote_datareader_crypto,
+                local_datawriter_crypto,
+                remote_datareader_tokens,
+            )
+        } else {
+            Ok(())
+        }
+    }
+
+    fn return_crypto_tokens(
+        &mut self,
+        crypto_tokens: dust_dds::security::types::CryptoTokenSeq,
+    ) -> Result<(), SecurityException> {
+        if let Some(ref mut f) = self.return_crypto_tokens_fn {
+            f(crypto_tokens)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl dust_dds::security::plugins::cryptographic::CryptoTransform for StubCryptographic {
+    type DatawriterCryptoHandle = u64;
+    type DatareaderCryptoHandle = u64;
+    type ParticipantCryptoHandle = u64;
+
+    fn encode_serialized_payload(
+        &mut self,
+        _plain_buffer: &[u8],
+        _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        _encoded_buffer: &mut [u8],
+        _extra_inline_qos: &mut [u8],
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::EncodeSerializedPayloadOut,
+        SecurityException,
+    > {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn encode_datawriter_submessage(
+        &mut self,
+        _plain_rtps_submessage: &[u8],
+        _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        _receiving_datareader_crypto_list: &[Self::DatareaderCryptoHandle],
+        _receiving_datareader_crypto_list_index: usize,
+        _encoded_rtps_submessage: &mut [u8],
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::EncodeDatawriterSubmessageOut,
+        SecurityException,
+    > {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn encode_datareader_submessage(
+        &mut self,
+        _plain_rtps_submessage: &[u8],
+        _sending_datareader_crypto: &Self::DatareaderCryptoHandle,
+        _receiving_datawriter_crypto_list: &[Self::DatawriterCryptoHandle],
+        _encoded_rtps_submessage: &mut [u8],
+    ) -> Result<usize, SecurityException> {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn encode_rtps_message(
+        &mut self,
+        _plain_rtps_message: &[u8],
+        _sending_participant_crypto: &Self::ParticipantCryptoHandle,
+        _receiving_participant_crypto_list: &[Self::ParticipantCryptoHandle],
+        _receiving_participant_crypto_list_index: usize,
+        _transform_with_psk: bool,
+        _encoded_rtps_message: &mut [u8],
+    ) -> Result<
+        Option<dust_dds::security::plugins::cryptographic::EncodeRtpsMessageOut>,
+        SecurityException,
+    > {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn decode_rtps_message(
+        &mut self,
+        _encoded_rtps_message: &[u8],
+        _receiving_participant_crypto: &Self::ParticipantCryptoHandle,
+        _sending_participant_crypto: &Self::ParticipantCryptoHandle,
+        _plain_rtps_message: &mut [u8],
+    ) -> Result<usize, SecurityException> {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn preprocess_secure_submsg(
+        &mut self,
+        _encoded_rtps_submessage: &[u8],
+        _receiving_participant_crypto: &Self::ParticipantCryptoHandle,
+        _sending_participant_crypto: &Self::ParticipantCryptoHandle,
+    ) -> Result<
+        dust_dds::security::plugins::cryptographic::PreprocessSecureSubmsgOut<
+            Self::DatawriterCryptoHandle,
+            Self::DatareaderCryptoHandle,
+        >,
+        SecurityException,
+    > {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn decode_datawriter_submessage(
+        &mut self,
+        _encoded_rtps_submessage: &[u8],
+        _receiving_datareader_crypto: &Self::DatareaderCryptoHandle,
+        _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        _plain_rtps_submessage: &mut [u8],
+    ) -> Result<usize, SecurityException> {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn decode_datareader_submessage(
+        &mut self,
+        _encoded_rtps_submessage: &[u8],
+        _receiving_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        _sending_datareader_crypto: &Self::DatareaderCryptoHandle,
+        _plain_rtps_submessage: &mut [u8],
+    ) -> Result<usize, SecurityException> {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+
+    fn decode_serialized_payload(
+        &mut self,
+        _encoded_buffer: &[u8],
+        _inline_qos: &[u8],
+        _receiving_reader_crypto: &Self::DatareaderCryptoHandle,
+        _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        _plain_buffer: &mut [u8],
+    ) -> Result<usize, SecurityException> {
+        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+    }
+}

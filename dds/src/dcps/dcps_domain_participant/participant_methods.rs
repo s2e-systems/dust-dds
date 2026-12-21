@@ -508,8 +508,16 @@ impl DcpsDomainParticipant {
     }
 
     /// Ignore participant with the specified [`handle`](InstanceHandle).
-    #[tracing::instrument(skip(self))]
-    pub fn ignore_participant(&mut self, handle: &InstanceHandle, now: Time) -> DdsResult<()> {
+    #[tracing::instrument(skip(self, crypto_plugin, crypto_handles))]
+    pub fn ignore_participant<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
+        &mut self,
+        handle: &InstanceHandle,
+        now: Time,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
+    ) -> DdsResult<()> {
         // Check enabled
         if !self.domain_participant.enabled {
             return Err(DdsError::NotEnabled);
@@ -522,6 +530,10 @@ impl DcpsDomainParticipant {
         }
 
         // Remove participant
+        if let Some(crypto) = crypto_plugin {
+            let prefix = crate::transport::types::Guid::from(<[u8; 16]>::from(*handle)).prefix();
+            self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
+        }
         self.remove_discovered_participant(handle, now);
 
         Ok(())
@@ -559,8 +571,16 @@ impl DcpsDomainParticipant {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
-    pub fn ignore_publication(&mut self, handle: &InstanceHandle, now: Time) -> DdsResult<()> {
+    #[tracing::instrument(skip(self, crypto_plugin, crypto_handles))]
+    pub fn ignore_publication<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
+        &mut self,
+        handle: &InstanceHandle,
+        now: Time,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
+    ) -> DdsResult<()> {
         if !self.domain_participant.enabled {
             return Err(DdsError::NotEnabled);
         }
@@ -569,12 +589,27 @@ impl DcpsDomainParticipant {
             return Ok(());
         }
 
+        if let Some(crypto) = crypto_plugin {
+            Self::unregister_matched_user_datawriter_crypto(
+                None,
+                crate::transport::types::Guid::from(<[u8; 16]>::from(*handle)),
+                crypto,
+                crypto_handles,
+            );
+        }
         self.remove_discovered_publication(handle, now);
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
-    pub fn ignore_subscription(&mut self, handle: &InstanceHandle) -> DdsResult<()> {
+    #[tracing::instrument(skip(self, crypto_plugin, crypto_handles))]
+    pub fn ignore_subscription<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
+        &mut self,
+        handle: &InstanceHandle,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
+    ) -> DdsResult<()> {
         if !self.domain_participant.enabled {
             return Err(DdsError::NotEnabled);
         }
@@ -587,20 +622,41 @@ impl DcpsDomainParticipant {
             return Ok(());
         }
 
+        if let Some(crypto) = crypto_plugin {
+            Self::unregister_matched_user_datareader_crypto(
+                None,
+                crate::transport::types::Guid::from(<[u8; 16]>::from(*handle)),
+                crypto,
+                crypto_handles,
+            );
+        }
         self.remove_discovered_subscription(handle);
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn delete_participant_contained_entities(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn delete_participant_contained_entities<
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
+    >(
         &mut self,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
+            Crypto,
+        >,
     ) -> DdsResult<()> {
         let deleted_publisher_list: Vec<PublisherEntity> =
             core::mem::take(&mut self.domain_participant.user_defined_publisher_list);
         for mut publisher in deleted_publisher_list {
             for data_writer in publisher.data_writer_list.drain(..) {
+                if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                    Self::unregister_local_user_writer_crypto(
+                        data_writer.transport_writer.guid(),
+                        crypto,
+                        crypto_handles,
+                    );
+                }
                 self.announce_deleted_data_writer(data_writer, now, transport_participant);
             }
         }
@@ -609,6 +665,13 @@ impl DcpsDomainParticipant {
             core::mem::take(&mut self.domain_participant.user_defined_subscriber_list);
         for mut subscriber in deleted_subscriber_list {
             for data_reader in subscriber.data_reader_list.drain(..) {
+                if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                    Self::unregister_local_user_reader_crypto(
+                        data_reader.transport_reader.guid(),
+                        crypto,
+                        crypto_handles,
+                    );
+                }
                 self.announce_deleted_data_reader(data_reader, now, transport_participant);
             }
         }

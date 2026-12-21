@@ -5,7 +5,8 @@ use crate::{
     dcps::{
         channels::oneshot::{OneshotReceiver, OneshotSender, oneshot},
         dcps_domain_participant::{
-            data_writer_entity::serialize, participant_entity::DcpsDomainParticipant,
+            crypto_methods::CryptoHandles, data_writer_entity::serialize,
+            participant_entity::DcpsDomainParticipant,
             user_defined_data_writer::PendingWriteSample,
         },
         listeners::data_writer_listener::DcpsDataWriterListener,
@@ -27,7 +28,7 @@ use crate::{
     },
     rtps::types::TopicKind,
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{access_control::AccessControl, cryptographic::Cryptographic},
     xtypes::dynamic_type::DynamicData,
 };
 
@@ -560,11 +561,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn enable_data_writer<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         publisher_handle: &InstanceHandle,
@@ -575,6 +579,8 @@ impl DcpsDomainParticipant {
         access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let Some(publisher) = self
             .domain_participant
@@ -603,9 +609,12 @@ impl DcpsDomainParticipant {
             );
             self.process_discovered_readers(
                 now,
+                transport_participant,
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             );
 
             if let Some(publisher) = self
@@ -634,11 +643,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn set_data_writer_qos<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         publisher_handle: &InstanceHandle,
@@ -650,6 +662,8 @@ impl DcpsDomainParticipant {
         mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let domain_id = self.domain_participant.domain_id;
         let Some(publisher) = self
@@ -803,8 +817,19 @@ impl DcpsDomainParticipant {
                                         to_unmatch.push(InstanceHandle::new(sub.key().value));
                                     }
                                 }
+                                let local_writer_guid = data_writer.transport_writer.guid();
                                 for handle in to_unmatch {
                                     data_writer.remove_matched_subscription(&handle);
+                                    if let Some(crypto) = crypto_plugin.as_deref_mut() {
+                                        Self::unregister_matched_user_datareader_crypto(
+                                            Some(local_writer_guid),
+                                            crate::transport::types::Guid::from(<[u8; 16]>::from(
+                                                handle,
+                                            )),
+                                            crypto,
+                                            crypto_handles,
+                                        );
+                                    }
                                 }
                             }
                         }

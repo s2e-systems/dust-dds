@@ -3,6 +3,7 @@ use alloc::{string::String, sync::Arc};
 use crate::{
     dcps::{
         dcps_domain_participant::{
+            crypto_methods::{CryptoHandles, collect_crypto_properties},
             participant_entity::DcpsDomainParticipant,
             user_defined_data_writer::UserDefinedDataWriter,
         },
@@ -25,7 +26,10 @@ use crate::{
     },
     rtps_messages::submessage_elements::ParameterListWrite,
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{
+        access_control::AccessControl,
+        cryptographic::{Cryptographic, RegisterLocalDatawriterOut},
+    },
     transport::types::{EntityId, Guid, USER_DEFINED_WRITER_NO_KEY, USER_DEFINED_WRITER_WITH_KEY},
 };
 
@@ -38,11 +42,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn create_data_writer<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         publisher_handle: &InstanceHandle,
@@ -57,6 +64,8 @@ impl DcpsDomainParticipant {
         mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<InstanceHandle> {
         let Some(topic) = self
             .domain_participant
@@ -138,6 +147,8 @@ impl DcpsDomainParticipant {
             }
         };
 
+        let guid = Guid::from(*self.domain_participant.instance_handle.as_ref());
+        let writer_guid = Guid::new(guid.prefix(), entity_id);
         let security_config = if let (Some(ac), Some(perm_handle)) =
             (access_control_plugin.as_deref_mut(), permissions_handle)
         {
@@ -150,7 +161,7 @@ impl DcpsDomainParticipant {
                 &qos.data_tags,
             )
             .map_err(|_| DdsError::NotAllowedBySecurity)?;
-            let endpoint_security_config = ac
+            let mut endpoint_security_config = ac
                 .get_datawriter_security_config(
                     perm_handle,
                     &topic_name,
@@ -158,14 +169,41 @@ impl DcpsDomainParticipant {
                     &qos.data_tags,
                 )
                 .map_err(|_| DdsError::NotAllowedBySecurity)?;
+            // Section 9.8.9.4: Register local DataWriter when submessage or payload is protected.
+            if endpoint_security_config.is_submessage_protected
+                || endpoint_security_config.is_payload_protected
+            {
+                if let (Some(crypto), Some(local_participant_crypto)) = (
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles.local_participant.as_ref(),
+                ) {
+                    let props = collect_crypto_properties(
+                        &qos.property.value,
+                        &endpoint_security_config.ac_endpoint_properties,
+                    );
+                    let RegisterLocalDatawriterOut {
+                        datawriter_crypto_handle,
+                        adjusted_algorithm_info,
+                    } = crypto
+                        .register_local_datawriter(
+                            local_participant_crypto,
+                            &props,
+                            &endpoint_security_config,
+                            writer_guid,
+                        )
+                        .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                    endpoint_security_config.algorithm_info = adjusted_algorithm_info;
+                    crypto_handles
+                        .local_user_writers
+                        .push((writer_guid, datawriter_crypto_handle));
+                }
+            }
             Some(endpoint_security_config)
         } else {
             None
         };
-        let guid = Guid::from(*self.domain_participant.instance_handle.as_ref());
         let fragment_size = transport_participant.fragment_size();
-        let transport_writer =
-            RtpsStatefulWriter::new(Guid::new(guid.prefix(), entity_id), fragment_size);
+        let transport_writer = RtpsStatefulWriter::new(writer_guid, fragment_size);
         let key_holder_type = super::topic_entity::get_topic_type_support(
             &topic.topic_name,
             &self.domain_participant.content_filtered_topic_list,
@@ -208,19 +246,23 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )?;
         }
 
         Ok(data_writer_handle)
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn delete_data_writer(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn delete_data_writer<Crypto: Cryptographic>(
         &mut self,
         publisher_handle: &InstanceHandle,
         datawriter_handle: &InstanceHandle,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let Some(publisher) = self
             .domain_participant
@@ -247,6 +289,13 @@ impl DcpsDomainParticipant {
             .position(|x| &x.instance_handle == datawriter_handle)
         {
             let data_writer = publisher.data_writer_list.remove(index);
+            if let Some(crypto) = crypto_plugin {
+                Self::unregister_local_user_writer_crypto(
+                    data_writer.transport_writer.guid(),
+                    crypto,
+                    crypto_handles,
+                );
+            }
             self.announce_deleted_data_writer(data_writer, now, transport_participant);
             Ok(())
         } else {

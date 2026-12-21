@@ -10,6 +10,7 @@ use crate::{
     dcps::{
         dcps_domain_participant::{
             builtin_constants::{TYPE_LOOKUP_REPLY_TOPIC_NAME, TYPE_LOOKUP_REQUEST_TOPIC_NAME},
+            crypto_methods::{CryptoHandles, collect_crypto_properties},
             participant_entity::{BUILT_IN_TOPIC_NAME_LIST, DcpsDomainParticipant},
             user_defined_data_reader::UserDefinedDataReader,
         },
@@ -31,7 +32,10 @@ use crate::{
         types::{ReliabilityKind, TopicKind},
     },
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{
+        access_control::AccessControl,
+        cryptographic::{Cryptographic, RegisterLocalDatareaderOut},
+    },
     transport::types::{EntityId, Guid, USER_DEFINED_READER_NO_KEY, USER_DEFINED_READER_WITH_KEY},
 };
 
@@ -44,11 +48,14 @@ impl DcpsDomainParticipant {
         transport_participant,
         access_control_plugin,
         permissions_handle,
-        remote_handles
+        remote_handles,
+        crypto_plugin,
+        crypto_handles
     ))]
     pub fn create_data_reader<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: AccessControl,
+        Crypto: Cryptographic,
     >(
         &mut self,
         subscriber_handle: &InstanceHandle,
@@ -63,6 +70,8 @@ impl DcpsDomainParticipant {
         mut access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<InstanceHandle> {
         let topic = if let Some(content_filtered_topic) = self
             .domain_participant
@@ -119,31 +128,6 @@ impl DcpsDomainParticipant {
             }
         };
 
-        let security_config = if let (Some(ac), Some(perm_handle)) =
-            (access_control_plugin.as_deref_mut(), permissions_handle)
-        {
-            ac.check_create_datareader(
-                perm_handle,
-                self.domain_participant.domain_id,
-                &actual_topic_name,
-                &qos,
-                &subscriber.subscriber_entity.qos.partition,
-                &qos.data_tags,
-            )
-            .map_err(|_| DdsError::NotAllowedBySecurity)?;
-            let endpoint_security_config = ac
-                .get_datareader_security_config(
-                    perm_handle,
-                    &actual_topic_name,
-                    &subscriber.subscriber_entity.qos.partition,
-                    &qos.data_tags,
-                )
-                .map_err(|_| DdsError::NotAllowedBySecurity)?;
-            Some(endpoint_security_config)
-        } else {
-            None
-        };
-
         let entity_kind = match topic_kind {
             TopicKind::NoKey => USER_DEFINED_READER_NO_KEY,
             TopicKind::WithKey => USER_DEFINED_READER_WITH_KEY,
@@ -174,13 +158,68 @@ impl DcpsDomainParticipant {
             entity_id.entity_key()[2],
             entity_id.entity_kind(),
         ]);
+        let guid_prefix = Guid::from(*self.domain_participant.instance_handle.as_ref()).prefix();
+        let guid = Guid::new(guid_prefix, entity_id);
+
+        let security_config = if let (Some(ac), Some(perm_handle)) =
+            (access_control_plugin.as_deref_mut(), permissions_handle)
+        {
+            ac.check_create_datareader(
+                perm_handle,
+                self.domain_participant.domain_id,
+                &actual_topic_name,
+                &qos,
+                &subscriber.subscriber_entity.qos.partition,
+                &qos.data_tags,
+            )
+            .map_err(|_| DdsError::NotAllowedBySecurity)?;
+            let mut endpoint_security_config = ac
+                .get_datareader_security_config(
+                    perm_handle,
+                    &actual_topic_name,
+                    &subscriber.subscriber_entity.qos.partition,
+                    &qos.data_tags,
+                )
+                .map_err(|_| DdsError::NotAllowedBySecurity)?;
+            // Section 9.8.9.4: Register local DataReader when submessage or payload is protected.
+            if endpoint_security_config.is_submessage_protected
+                || endpoint_security_config.is_payload_protected
+            {
+                if let (Some(crypto), Some(local_participant_crypto)) = (
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles.local_participant.as_ref(),
+                ) {
+                    let props = collect_crypto_properties(
+                        &qos.property.value,
+                        &endpoint_security_config.ac_endpoint_properties,
+                    );
+                    let RegisterLocalDatareaderOut {
+                        datareader_crypto_handle,
+                        adjusted_algorithm_info,
+                    } = crypto
+                        .register_local_datareader(
+                            local_participant_crypto,
+                            &props,
+                            &endpoint_security_config,
+                            guid,
+                        )
+                        .map_err(|_| DdsError::NotAllowedBySecurity)?;
+                    endpoint_security_config.algorithm_info = adjusted_algorithm_info;
+                    crypto_handles
+                        .local_user_readers
+                        .push((guid, datareader_crypto_handle));
+                }
+            }
+            Some(endpoint_security_config)
+        } else {
+            None
+        };
+
         self.reader_counter += 1;
         let reliablity_kind = match qos.reliability.kind {
             ReliabilityQosPolicyKind::BestEffort => ReliabilityKind::BestEffort,
             ReliabilityQosPolicyKind::Reliable => ReliabilityKind::Reliable,
         };
-        let guid_prefix = Guid::from(*self.domain_participant.instance_handle.as_ref()).prefix();
-        let guid = Guid::new(guid_prefix, entity_id);
 
         let transport_reader = RtpsStatefulReader::new(guid, reliablity_kind);
 
@@ -215,18 +254,22 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
+                crypto_plugin,
+                crypto_handles,
             )?;
         }
         Ok(data_reader_handle)
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn delete_data_reader(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn delete_data_reader<Crypto: Cryptographic>(
         &mut self,
         subscriber_handle: &InstanceHandle,
         datareader_handle: &InstanceHandle,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let Some(subscriber) = self
             .domain_participant
@@ -243,6 +286,13 @@ impl DcpsDomainParticipant {
             .position(|x| &x.instance_handle == datareader_handle)
         {
             let data_reader = subscriber.data_reader_list.remove(index);
+            if let Some(crypto) = crypto_plugin {
+                Self::unregister_local_user_reader_crypto(
+                    data_reader.transport_reader.guid(),
+                    crypto,
+                    crypto_handles,
+                );
+            }
             self.announce_deleted_data_reader(data_reader, now, transport_participant);
         } else {
             return Err(DdsError::AlreadyDeleted);
