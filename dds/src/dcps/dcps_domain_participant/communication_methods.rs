@@ -100,7 +100,7 @@ impl DcpsDomainParticipant {
                 };
 
                 for data_reader in data_reader_list.iter_mut() {
-                    if data_reader.transport_reader.changes.is_empty() {
+                    if !data_reader.transport_reader.has_available_changes() {
                         continue;
                     }
 
@@ -140,7 +140,7 @@ impl DcpsDomainParticipant {
                         &reader_topic.type_name
                     };
 
-                    let changes_len = data_reader.transport_reader.changes.len();
+                    let changes_len = data_reader.transport_reader.available_changes().count();
                     let data_reader_handle = data_reader.instance_handle;
                     tracing::trace!(subscriber_handle=?subscriber_handle, data_reader_handle=?data_reader_handle, "Processing {} reader cache changes", changes_len);
 
@@ -478,21 +478,27 @@ impl DcpsDomainParticipant {
                             PresentationQosPolicyAccessScopeKind::Instance
                             | PresentationQosPolicyAccessScopeKind::Topic => {
                                 let mut i = 0;
-                                while i < data_reader.transport_reader.changes.len() {
-                                    let c = &data_reader.transport_reader.changes[i];
+                                while i < data_reader.transport_reader.changes_len() {
+                                    let Some(c) =
+                                        data_reader.transport_reader.get_available_change(i)
+                                    else {
+                                        i += 1;
+                                        continue;
+                                    };
                                     if c.coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                         || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                         || (c.data_value.is_empty()
                                             && c.coherent_set.is_none()
                                             && c.group_coherent_set.is_some())
                                     {
-                                        data_reader.transport_reader.changes.remove(i);
+                                        data_reader.transport_reader.remove_change(i);
                                     } else {
                                         let is_complete = match c.coherent_set {
                                             Some(sn) => {
                                                 let writer_guid = c.writer_guid;
-                                                data_reader.transport_reader.changes[i + 1..]
-                                                    .iter()
+                                                data_reader
+                                                    .transport_reader
+                                                    .available_changes_from(i + 1)
                                                     .any(|c| {
                                                         c.writer_guid == writer_guid
                                                             && c.coherent_set != Some(sn)
@@ -503,12 +509,14 @@ impl DcpsDomainParticipant {
 
                                         if is_complete {
                                             let cache_change =
-                                                data_reader.transport_reader.changes.remove(i);
+                                                data_reader.transport_reader.remove_change(i);
                                             if !process_single_cache_change(
                                                 cache_change,
                                                 data_reader,
                                             ) {
-                                                data_reader.transport_reader.changes.clear();
+                                                data_reader
+                                                    .transport_reader
+                                                    .clear_available_changes();
                                                 break;
                                             }
                                         } else {
@@ -525,12 +533,17 @@ impl DcpsDomainParticipant {
                                     64] = [None; 64];
 
                                 let mut i = 0;
-                                while i < data_reader.transport_reader.changes.len() {
-                                    let c = &data_reader.transport_reader.changes[i];
+                                while i < data_reader.transport_reader.changes_len() {
+                                    let Some(c) =
+                                        data_reader.transport_reader.get_available_change(i)
+                                    else {
+                                        i += 1;
+                                        continue;
+                                    };
                                     if c.coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                         || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                     {
-                                        data_reader.transport_reader.changes.remove(i);
+                                        data_reader.transport_reader.remove_change(i);
                                     } else if let Some(finished) = &finished_group_coherent_set {
                                         let mw_index = data_reader
                                             .transport_reader
@@ -605,17 +618,17 @@ impl DcpsDomainParticipant {
 
                                         if should_deliver {
                                             let cache_change =
-                                                data_reader.transport_reader.changes.remove(i);
+                                                data_reader.transport_reader.remove_change(i);
                                             process_single_cache_change(cache_change, data_reader);
                                         } else if is_finished_writer_delimiter {
-                                            data_reader.transport_reader.changes.remove(i);
+                                            data_reader.transport_reader.remove_change(i);
                                         } else if c.data_value.is_empty() {
                                             i += 1;
                                         } else if c.group_coherent_set.is_none()
                                             && c.coherent_set.is_none()
                                         {
                                             let cache_change =
-                                                data_reader.transport_reader.changes.remove(i);
+                                                data_reader.transport_reader.remove_change(i);
                                             process_single_cache_change(cache_change, data_reader);
                                         } else {
                                             i += 1;
@@ -626,7 +639,7 @@ impl DcpsDomainParticipant {
                                         && c.coherent_set.is_none()
                                     {
                                         let cache_change =
-                                            data_reader.transport_reader.changes.remove(i);
+                                            data_reader.transport_reader.remove_change(i);
                                         process_single_cache_change(cache_change, data_reader);
                                     } else {
                                         i += 1;
@@ -635,19 +648,19 @@ impl DcpsDomainParticipant {
                             }
                         }
                     } else {
-                        data_reader.transport_reader.changes.retain(|c| {
-                            c.coherent_set != Some(SEQUENCENUMBER_UNKNOWN)
-                                && c.group_coherent_set != Some(SEQUENCENUMBER_UNKNOWN)
-                                && !(c.data_value.is_empty()
-                                    && c.coherent_set.is_none()
-                                    && c.group_coherent_set.is_some())
-                        });
-                        if data_reader.transport_reader.changes.len() > 1 {
-                            data_reader.transport_reader.changes.reverse();
-                        }
-                        while let Some(cache_change) = data_reader.transport_reader.changes.pop() {
+                        while let Some(cache_change) =
+                            data_reader.transport_reader.pop_available_change()
+                        {
+                            if cache_change.coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
+                                || cache_change.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
+                                || (cache_change.data_value.is_empty()
+                                    && cache_change.coherent_set.is_none()
+                                    && cache_change.group_coherent_set.is_some())
+                            {
+                                continue;
+                            }
                             if !process_single_cache_change(cache_change, data_reader) {
-                                data_reader.transport_reader.changes.clear();
+                                data_reader.transport_reader.clear_available_changes();
                                 break;
                             }
                         }
@@ -746,22 +759,12 @@ impl DcpsDomainParticipant {
         }
 
         // 1b. SPDP Participant Secure Reader
-        if let Some(secure_reader) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_participant_secure_reader
-        {
-            let changes = &mut secure_reader.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_participant_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if cache_change.kind == ChangeKind::Alive && cache_change.data_value.as_ref().len() >= 4
             {
@@ -829,22 +832,12 @@ impl DcpsDomainParticipant {
         }
 
         // 2. SEDP Topics Reader
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_topic_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_topic_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(matched_participant) = self
                 .domain_participant
@@ -864,8 +857,19 @@ impl DcpsDomainParticipant {
                     let instance_handle = InstanceHandle::new(
                         discovered_topic_data.topic_builtin_topic_data.key.value,
                     );
+                    let topic_name =
+                        String::from(discovered_topic_data.topic_builtin_topic_data.name());
                     self.domain_participant
                         .add_discovered_topic(discovered_topic_data.topic_builtin_topic_data);
+                    if self
+                        .domain_participant
+                        .ignored_topics
+                        .contains(&instance_handle)
+                        || self.domain_participant.is_topic_ignored(&topic_name)
+                    {
+                        self.remove_discovered_topic_endpoints(&topic_name, reception_timestamp);
+                        continue;
+                    }
                     self.domain_participant
                         .builtin_subscriber
                         .dcps_topic_reader
@@ -883,22 +887,12 @@ impl DcpsDomainParticipant {
         }
 
         // 3. SEDP Publications Reader & Publications Secure Reader
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_publication_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_publication_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(instance_handle) =
                 self.process_sedp_writer_change(&cache_change, reception_timestamp, false)
@@ -917,22 +911,12 @@ impl DcpsDomainParticipant {
                     .ok();
             }
         }
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_publications_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_publications_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(instance_handle) =
                 self.process_sedp_writer_change(&cache_change, reception_timestamp, true)
@@ -957,22 +941,12 @@ impl DcpsDomainParticipant {
         self.process_discovered_writers(reception_timestamp);
 
         // 4. SEDP Subscriptions Reader & Subscriptions Secure Reader
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_subscription_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_subscription_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(instance_handle) =
                 self.process_sedp_reader_change(&cache_change, reception_timestamp, false)
@@ -991,22 +965,12 @@ impl DcpsDomainParticipant {
                     .ok();
             }
         }
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .dcps_subscriptions_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .dcps_subscriptions_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(instance_handle) =
                 self.process_sedp_reader_change(&cache_change, reception_timestamp, true)
@@ -1031,22 +995,12 @@ impl DcpsDomainParticipant {
         self.process_discovered_readers(reception_timestamp);
 
         // 5. TypeLookup Request Reader (non-secure and secure)
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .type_lookup_request_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .type_lookup_request_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(type_lookup_request) = deserialize_top_level_type(
                 TypeLookupRequest::TYPE,
@@ -1063,22 +1017,12 @@ impl DcpsDomainParticipant {
                 );
             }
         }
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .type_lookup_request_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .type_lookup_request_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(type_lookup_request) = deserialize_top_level_type(
                 TypeLookupRequest::TYPE,
@@ -1098,22 +1042,12 @@ impl DcpsDomainParticipant {
 
         // 6. TypeLookup Reply Reader (non-secure and secure)
         let mut type_lookup_reply_received = false;
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .type_lookup_reply_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .type_lookup_reply_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(type_lookup_reply) =
                 deserialize_top_level_type(TypeLookupReply::TYPE, cache_change.data_value.as_ref())
@@ -1125,22 +1059,12 @@ impl DcpsDomainParticipant {
                 }
             }
         }
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .type_lookup_reply_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .type_lookup_reply_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(type_lookup_reply) =
                 deserialize_top_level_type(TypeLookupReply::TYPE, cache_change.data_value.as_ref())
@@ -1158,22 +1082,12 @@ impl DcpsDomainParticipant {
         }
 
         // 7. Participant Message Reader & Secure Participant Message Reader (Liveliness)
-        let changes = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .participant_message_reader
-            .transport_reader
-            .changes;
-        if changes.len() > 1 {
-            changes.reverse();
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .participant_message_reader
             .transport_reader
-            .changes
-            .pop()
+            .pop_available_change()
         {
             if let Some(instance_handle) =
                 self.process_participant_message_change(&cache_change, reception_timestamp)
@@ -1192,22 +1106,12 @@ impl DcpsDomainParticipant {
                     .ok();
             }
         }
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .participant_message_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .participant_message_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(instance_handle) =
                 self.process_participant_message_change(&cache_change, reception_timestamp)
@@ -1289,22 +1193,12 @@ impl DcpsDomainParticipant {
             }
         }
 
-        if let Some(dr) = &mut self
-            .domain_participant
-            .builtin_subscriber
-            .participant_volatile_message_secure_reader
-        {
-            let changes = &mut dr.transport_reader.changes;
-            if changes.len() > 1 {
-                changes.reverse();
-            }
-        }
         while let Some(cache_change) = self
             .domain_participant
             .builtin_subscriber
             .participant_volatile_message_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.transport_reader.pop_available_change())
         {
             if let Some(matched_participant) = self
                 .domain_participant
@@ -1397,6 +1291,16 @@ impl DcpsDomainParticipant {
 
             let publication_builtin_topic_data = &discovered_writer_data.dds_publication_data;
             let instance_handle = InstanceHandle::new(publication_builtin_topic_data.key().value);
+            if self
+                .domain_participant
+                .ignored_publications
+                .contains(&instance_handle)
+                || self
+                    .domain_participant
+                    .is_topic_ignored(publication_builtin_topic_data.topic_name())
+            {
+                return None;
+            }
             if !self
                 .domain_participant
                 .discovered_topic_list
@@ -1486,6 +1390,16 @@ impl DcpsDomainParticipant {
 
             let instance_handle =
                 InstanceHandle::new(discovered_reader_data.dds_subscription_data.key().value);
+            if self
+                .domain_participant
+                .ignored_subscriptions
+                .contains(&instance_handle)
+                || self
+                    .domain_participant
+                    .is_topic_ignored(discovered_reader_data.dds_subscription_data.topic_name())
+            {
+                return None;
+            }
             if !self
                 .domain_participant
                 .discovered_topic_list
@@ -1985,7 +1899,7 @@ fn find_finished_group_coherent_set(
             }
 
             let has_group_coherent_set = data_reader_list.iter().any(|r| {
-                r.transport_reader.changes.iter().any(|c| {
+                r.transport_reader.available_changes().any(|c| {
                     writers_of_pub(data_reader_list, pub_guid).any(|w| w == c.writer_guid)
                         && c.group_coherent_set.is_some()
                         && c.group_coherent_set != Some(SEQUENCENUMBER_UNKNOWN)
@@ -1995,7 +1909,7 @@ fn find_finished_group_coherent_set(
             if has_group_coherent_set {
                 let min_group_sn = data_reader_list
                     .iter()
-                    .flat_map(|r| r.transport_reader.changes.iter())
+                    .flat_map(|r| r.transport_reader.available_changes())
                     .filter(|c| {
                         writers_of_pub(data_reader_list, pub_guid).any(|w| w == c.writer_guid)
                     })
@@ -2007,26 +1921,25 @@ fn find_finished_group_coherent_set(
                     continue;
                 };
 
-                let all_finished = writers_of_pub(data_reader_list, pub_guid).all(|w| {
-                    data_reader_list.iter().any(|r| {
-                        let changes = &r.transport_reader.changes;
-                        changes.iter().any(|c| {
-                            c.writer_guid == w
-                                && ((c.group_coherent_set == Some(group_sn)
-                                    && c.data_value.is_empty())
-                                    || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
-                                    || c.group_coherent_set > Some(group_sn))
-                        }) || (changes
-                            .iter()
-                            .any(|c| c.writer_guid == w && c.group_coherent_set == Some(group_sn))
-                            && changes.iter().any(|c| {
+                let all_finished =
+                    writers_of_pub(data_reader_list, pub_guid).all(|w| {
+                        data_reader_list.iter().any(|r| {
+                            r.transport_reader.available_changes().any(|c| {
+                                c.writer_guid == w
+                                    && ((c.group_coherent_set == Some(group_sn)
+                                        && c.data_value.is_empty())
+                                        || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
+                                        || c.group_coherent_set > Some(group_sn))
+                            }) || (r.transport_reader.available_changes().any(|c| {
+                                c.writer_guid == w && c.group_coherent_set == Some(group_sn)
+                            }) && r.transport_reader.available_changes().any(|c| {
                                 c.writer_guid == w
                                     && (c.group_coherent_set.is_some()
                                         && c.group_coherent_set != Some(group_sn)
                                         || c.group_coherent_set.is_none())
                             }))
-                    })
-                });
+                        })
+                    });
 
                 if all_finished {
                     return Some(FinishedGroupCoherentSet {
@@ -2048,9 +1961,9 @@ fn find_finished_group_coherent_set(
                             continue;
                         }
                         let w = mw.remote_writer_guid();
-                        let changes = &mut r.transport_reader.changes;
-                        let earliest_coherent_set = changes
-                            .iter()
+                        let earliest_coherent_set = r
+                            .transport_reader
+                            .available_changes()
                             .filter(|c| c.writer_guid == w)
                             .filter_map(|c| c.coherent_set)
                             .filter(|&sn| sn != SEQUENCENUMBER_UNKNOWN)
@@ -2058,17 +1971,19 @@ fn find_finished_group_coherent_set(
 
                         if let Some(sn) = earliest_coherent_set {
                             // Stale empty delimiters strictly before earliest_coherent_set are discarded
-                            changes.retain(|c| {
+                            r.transport_reader.retain_available_changes(|c| {
                                 !(c.writer_guid == w
                                     && c.data_value.is_empty()
                                     && c.sequence_number < sn)
                             });
 
-                            let has_first_sample = changes
-                                .iter()
+                            let has_first_sample = r
+                                .transport_reader
+                                .available_changes()
                                 .any(|c| c.writer_guid == w && c.sequence_number == sn);
-                            let end_sn = changes
-                                .iter()
+                            let end_sn = r
+                                .transport_reader
+                                .available_changes()
                                 .filter(|c| {
                                     c.writer_guid == w
                                         && c.sequence_number > sn
@@ -2077,7 +1992,7 @@ fn find_finished_group_coherent_set(
                                 })
                                 .map(|c| c.sequence_number)
                                 .min();
-                            let has_subsequent = changes.iter().any(|c| {
+                            let has_subsequent = r.transport_reader.available_changes().any(|c| {
                                 c.writer_guid == w
                                     && c.sequence_number > sn
                                     && (c.coherent_set.is_some() && c.coherent_set != Some(sn)
@@ -2085,7 +2000,7 @@ fn find_finished_group_coherent_set(
                             });
 
                             if !has_first_sample && (end_sn.is_some() || has_subsequent) {
-                                changes.retain(|c| {
+                                r.transport_reader.retain_available_changes(|c| {
                                     if c.writer_guid == w {
                                         if c.coherent_set == Some(sn) {
                                             return false;
@@ -2116,9 +2031,9 @@ fn find_finished_group_coherent_set(
                         return false;
                     };
 
-                    let changes = &r.transport_reader.changes;
-                    let earliest_coherent_set = changes
-                        .iter()
+                    let earliest_coherent_set = r
+                        .transport_reader
+                        .available_changes()
                         .filter(|c| c.writer_guid == w)
                         .filter_map(|c| c.coherent_set)
                         .filter(|&sn| sn != SEQUENCENUMBER_UNKNOWN)
@@ -2128,8 +2043,9 @@ fn find_finished_group_coherent_set(
                         return false;
                     };
 
-                    let end_sn = changes
-                        .iter()
+                    let end_sn = r
+                        .transport_reader
+                        .available_changes()
                         .filter(|c| {
                             c.writer_guid == w
                                 && c.sequence_number > sn
@@ -2139,10 +2055,11 @@ fn find_finished_group_coherent_set(
                         .map(|c| c.sequence_number)
                         .min();
 
-                    let has_this = changes
-                        .iter()
+                    let has_this = r
+                        .transport_reader
+                        .available_changes()
                         .any(|c| c.writer_guid == w && c.coherent_set == Some(sn));
-                    let has_other = changes.iter().any(|c| {
+                    let has_other = r.transport_reader.available_changes().any(|c| {
                         c.writer_guid == w
                             && c.sequence_number > sn
                             && c.coherent_set.is_some()

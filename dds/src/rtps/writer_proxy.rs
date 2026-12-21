@@ -21,6 +21,119 @@ use alloc::{sync::Arc, vec::Vec};
 
 use core::cmp::max;
 
+/// Maximum number of sequence numbers above `available_changes_max` tracked in the
+/// out-of-order window. Matches the 256-bit capacity of an RTPS `SequenceNumberSet`.
+pub const MAX_OUT_OF_ORDER_WINDOW: i64 = 256;
+
+/// Sliding 256-bit window tracking contiguous and out-of-order RECEIVED / IRRELEVANT
+/// sequence numbers from a remote writer.
+///
+/// Every sequence number `<= available_changes_max` is received, irrelevant, or lost.
+/// Bit `i` (`0..256`) of `bitmap` represents `available_changes_max + 1 + i`.
+/// Invariant: bit `0` is always `0` at rest because contiguous runs immediately
+/// advance `available_changes_max`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ReceivedWindow {
+    available_changes_max: SequenceNumber,
+    bitmap: [u64; 4],
+}
+
+impl ReceivedWindow {
+    fn available_changes_max(&self) -> SequenceNumber {
+        self.available_changes_max
+    }
+
+    fn offset(&self, sn: SequenceNumber) -> Option<usize> {
+        if sn <= self.available_changes_max {
+            return None;
+        }
+        let offset = sn
+            .saturating_sub(self.available_changes_max)
+            .saturating_sub(1);
+        (offset < MAX_OUT_OF_ORDER_WINDOW).then_some(offset as usize)
+    }
+
+    fn is_bit_set(&self, offset: usize) -> bool {
+        (self.bitmap[offset / 64] & (1u64 << (offset % 64))) != 0
+    }
+
+    fn shift_right(&mut self, shift: u64) {
+        if shift == 0 {
+            return;
+        }
+        if shift >= MAX_OUT_OF_ORDER_WINDOW as u64 {
+            self.bitmap = [0; 4];
+            return;
+        }
+        let word_shift = (shift / 64) as usize;
+        let bit_shift = (shift % 64) as u32;
+        let mut next = [0u64; 4];
+        for (i, slot) in next.iter_mut().enumerate().take(4 - word_shift) {
+            *slot = self.bitmap[i + word_shift] >> bit_shift;
+            if bit_shift > 0 && i + word_shift + 1 < 4 {
+                *slot |= self.bitmap[i + word_shift + 1] << (64 - bit_shift);
+            }
+        }
+        self.bitmap = next;
+    }
+
+    fn advance_contiguous(&mut self) {
+        let mut count = 0u64;
+        for &word in &self.bitmap {
+            let ones = word.trailing_ones() as u64;
+            count += ones;
+            if ones < 64 {
+                break;
+            }
+        }
+        if count > 0 {
+            self.available_changes_max += count as i64;
+            self.shift_right(count);
+        }
+    }
+
+    /// Marks `sn` as received/irrelevant if it lies within the out-of-order window.
+    /// Returns `true` if `sn` was within the window.
+    fn insert(&mut self, sn: SequenceNumber) -> bool {
+        let Some(offset) = self.offset(sn) else {
+            return false;
+        };
+        self.bitmap[offset / 64] |= 1u64 << (offset % 64);
+        if offset == 0 {
+            self.advance_contiguous();
+        }
+        true
+    }
+
+    /// Returns `true` if `sn` is `<= available_changes_max` or already marked in the window.
+    fn contains(&self, sn: SequenceNumber) -> bool {
+        if sn <= self.available_changes_max {
+            return true;
+        }
+        self.offset(sn)
+            .is_some_and(|offset| self.is_bit_set(offset))
+    }
+
+    /// Returns `true` if `sn` lies within the out-of-order window and is not yet marked.
+    fn can_accept(&self, sn: SequenceNumber) -> bool {
+        self.offset(sn)
+            .is_some_and(|offset| !self.is_bit_set(offset))
+    }
+
+    /// Advances `available_changes_max` to at least `new_floor`, shifting the bitmap
+    /// and draining any contiguous buffered entries above it. Returns `true` if it advanced.
+    fn advance_floor(&mut self, new_floor: SequenceNumber) -> bool {
+        if new_floor <= self.available_changes_max {
+            return false;
+        }
+        let shift = (new_floor - self.available_changes_max) as u64;
+        self.available_changes_max = new_floor;
+        self.shift_right(shift);
+        self.advance_contiguous();
+        true
+    }
+}
+
 fn total_fragments_expected(data_frag_submessage: &DataFragSubmessage) -> u32 {
     let data_size = data_frag_submessage.data_size();
     let fragment_size = data_frag_submessage.fragment_size() as u32;
@@ -40,7 +153,8 @@ pub struct RtpsWriterProxy {
     remote_group_entity_id: EntityId,
     first_available_seq_num: SequenceNumber,
     last_available_seq_num: SequenceNumber,
-    highest_received_change_sn: SequenceNumber,
+    highest_received_sn: SequenceNumber,
+    received_window: ReceivedWindow,
     must_send_acknacks: bool,
     last_received_heartbeat_count: Count,
     last_received_heartbeat_frag_count: Count,
@@ -65,7 +179,8 @@ impl RtpsWriterProxy {
             remote_group_entity_id,
             first_available_seq_num: 1,
             last_available_seq_num: 0,
-            highest_received_change_sn: 0,
+            highest_received_sn: 0,
+            received_window: ReceivedWindow::default(),
             must_send_acknacks: false,
             last_received_heartbeat_count: 0,
             last_received_heartbeat_frag_count: 0,
@@ -162,14 +277,33 @@ impl RtpsWriterProxy {
         self.reliability
     }
 
+    fn cleanup_frag_buffer(&mut self) {
+        if self.frag_buffer.is_empty() {
+            return;
+        }
+        let window = self.received_window;
+        self.frag_buffer
+            .retain(|f| window.can_accept(f.writer_sn()));
+    }
+
+    fn mark_received_or_irrelevant(&mut self, a_seq_num: SequenceNumber) {
+        if self.received_window.insert(a_seq_num) && a_seq_num > self.highest_received_sn {
+            self.highest_received_sn = a_seq_num;
+        }
+    }
+
+    pub fn is_change_received(&self, a_seq_num: SequenceNumber) -> bool {
+        self.received_window.contains(a_seq_num)
+    }
+
+    pub fn can_accept_change(&self, a_seq_num: SequenceNumber) -> bool {
+        self.received_window.can_accept(a_seq_num)
+    }
+
     pub fn available_changes_max(&self) -> SequenceNumber {
         // The condition to make any CacheChange 'a_change' available for 'access' by the DDS DataReader is that there are no changes
         // from the RTPS Writer with SequenceNumber_t smaller than or equal to a_change.sequenceNumber that have status MISSING or UNKNOWN.
-
-        max(
-            self.first_available_seq_num - 1,
-            self.highest_received_change_sn,
-        )
+        self.received_window.available_changes_max()
     }
 
     pub fn irrelevant_change_set(&mut self, a_seq_num: SequenceNumber) {
@@ -178,9 +312,8 @@ impl RtpsWriterProxy {
         // FIND change FROM this.changes_from_writer SUCH-THAT
         // (change.sequenceNumber == a_seq_num);
         // change.status := RECEIVED; change.is_relevant := FALSE;
-        if a_seq_num > self.highest_received_change_sn {
-            self.highest_received_change_sn = a_seq_num;
-        }
+        self.mark_received_or_irrelevant(a_seq_num);
+        self.cleanup_frag_buffer();
     }
 
     pub fn lost_changes_update(&mut self, first_available_seq_num: SequenceNumber) {
@@ -189,7 +322,15 @@ impl RtpsWriterProxy {
         // AND seq_num < first_available_seq_num ) DO {
         // change.status := LOST;
         // }
-        self.first_available_seq_num = first_available_seq_num;
+        if first_available_seq_num > self.first_available_seq_num {
+            self.first_available_seq_num = first_available_seq_num;
+        }
+        if self
+            .received_window
+            .advance_floor(first_available_seq_num.saturating_sub(1))
+        {
+            self.cleanup_frag_buffer();
+        }
     }
 
     pub fn missing_changes(&self) -> impl Iterator<Item = SequenceNumber> {
@@ -198,15 +339,13 @@ impl RtpsWriterProxy {
         // return { change IN this.changes_from_writer SUCH-THAT change.status == MISSING};
 
         // The highest sequence number of all present
-        let highest_number = max(self.last_available_seq_num, self.highest_received_change_sn);
+        let highest_number = max(self.last_available_seq_num, self.highest_received_sn);
 
-        // Changes below first_available_seq_num are LOST (or RECEIVED, but in any case not MISSING) and above last_available_seq_num are unknown.
-        // In between those two numbers, every change that is not RECEIVED or IRRELEVANT is MISSING
-        let first_missing_change = max(
-            self.first_available_seq_num,
-            self.highest_received_change_sn + 1,
-        );
-        first_missing_change..=highest_number
+        // Changes <= available_changes_max are RECEIVED, IRRELEVANT, or LOST.
+        // In between available_changes_max + 1 and highest_number, every change not marked in received_window is MISSING.
+        let window = self.received_window;
+        let first_missing_change = window.available_changes_max() + 1;
+        (first_missing_change..=highest_number).filter(move |&sn| !window.contains(sn))
     }
 
     pub fn missing_changes_update(&mut self, last_available_seq_num: SequenceNumber) {
@@ -222,13 +361,10 @@ impl RtpsWriterProxy {
         // FIND change FROM this.changes_from_writer
         //     SUCH-THAT change.sequenceNumber == a_seq_num;
         // change.status := RECEIVED
-        if a_seq_num > self.highest_received_change_sn {
-            self.highest_received_change_sn = a_seq_num;
-        }
+        self.mark_received_or_irrelevant(a_seq_num);
 
-        // Make sure all the fragments that are older than the received sample are deleted
-        // since they are not useful anymore
-        self.frag_buffer.retain(|x| x.writer_sn() > a_seq_num);
+        // Clean up fragments that are no longer needed (<= available_changes_max or already received)
+        self.cleanup_frag_buffer();
     }
 
     pub fn set_must_send_acknacks(&mut self, must_send_acknacks: bool) {
@@ -278,22 +414,25 @@ impl RtpsWriterProxy {
             let info_dst_submessage =
                 InfoDestinationSubmessage::new(self.remote_writer_guid().prefix());
 
+            let base = self.available_changes_max() + 1;
+            let window_end = base.saturating_add(MAX_OUT_OF_ORDER_WINDOW);
+
             // We report missing changes excluding those where we have received at least one fragment
             let missing_changes = self
                 .missing_changes()
-                .take(256)
+                .take_while(|&sn| sn < window_end)
                 .filter(|x| !self.frag_buffer.iter().any(|f| &f.writer_sn() == x));
             let acknack_submessage = AckNackSubmessage::new(
                 true,
                 reader_guid.entity_id(),
                 self.remote_writer_guid().entity_id(),
-                SequenceNumberSet::new(self.available_changes_max() + 1, missing_changes),
+                SequenceNumberSet::new(base, missing_changes),
                 self.acknack_count(),
             );
 
             let missing_change_fragments_seq_num = self
                 .missing_changes()
-                .take(256)
+                .take_while(|&sn| sn < window_end)
                 .find(|s| self.frag_buffer.iter().any(|x| &x.writer_sn() == s));
 
             if let Some(missing_change_fragments_seq_num) = missing_change_fragments_seq_num {
