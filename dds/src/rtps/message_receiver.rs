@@ -49,6 +49,10 @@ impl<'a> MessageReceiver<'a> {
         self.submessage_iter.remaining_bytes()
     }
 
+    pub fn skip_bytes(&mut self, count: usize) {
+        self.submessage_iter.skip_bytes(count);
+    }
+
     pub fn next_with_raw(&mut self) -> Option<(RtpsSubmessageReadKind<'a>, &'a [u8])> {
         while let Some((submessage, raw)) = self.submessage_iter.next_with_raw() {
             match submessage {
