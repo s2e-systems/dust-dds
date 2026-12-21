@@ -6,7 +6,9 @@ use super::super::{
         Endianness, Submessage, SubmessageHeaderRead, SubmessageHeaderWrite, TryReadFromBytes,
         Write, WriteIntoBytes,
     },
-    submessage_elements::{PID_SENTINEL, ParameterList, ParameterListWrite, SerializedDataFragment},
+    submessage_elements::{
+        PID_SENTINEL, ParameterList, ParameterListWrite, SerializedDataFragment,
+    },
     types::{FragmentNumber, SubmessageFlag, SubmessageKind},
 };
 
