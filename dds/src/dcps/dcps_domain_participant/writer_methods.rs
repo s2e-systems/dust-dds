@@ -610,6 +610,7 @@ impl DcpsDomainParticipant {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,
