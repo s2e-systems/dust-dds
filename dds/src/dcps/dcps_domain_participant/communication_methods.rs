@@ -1736,12 +1736,6 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[tracing::instrument(skip(self, data_message))]
-    pub fn handle_data(&mut self, data_message: &[u8], now: Time) {
-        let empty_handles = super::crypto_methods::CryptoHandles::<()>::default();
-        self.handle_data_secure(data_message, now, None, &empty_handles);
-    }
-
     #[tracing::instrument(skip(self, data_message, crypto_plugin, crypto_handles))]
     pub fn handle_data_secure<Crypto: Cryptographic>(
         &mut self,
@@ -1755,28 +1749,26 @@ impl DcpsDomainParticipant {
         };
         let header_guid_prefix = initial_rtps_message.header().guid_prefix();
 
-        let (decoded_rtps_bytes, was_rtps_protected) = match initial_rtps_message
-            .submessages()
-            .next()
-        {
-            Some(RtpsSubmessageReadKind::SecureRTPSPrefix(srtps_prefix)) => {
-                let Some(crypto) = crypto_plugin.as_deref_mut() else {
-                    // Protected RTPS message cannot be decoded without a crypto plugin.
-                    return;
-                };
-                match super::crypto_methods::decode_rtps_message_if_protected(
-                    data_message,
-                    header_guid_prefix,
-                    srtps_prefix.pre_shared_key_flag(),
-                    crypto,
-                    crypto_handles,
-                ) {
-                    Ok(Some(plain_bytes)) => (Some(plain_bytes), true),
-                    _ => return,
+        let (decoded_rtps_bytes, was_rtps_protected) =
+            match initial_rtps_message.submessages().next() {
+                Some(RtpsSubmessageReadKind::SecureRTPSPrefix(srtps_prefix)) => {
+                    let Some(crypto) = crypto_plugin.as_deref_mut() else {
+                        // Protected RTPS message cannot be decoded without a crypto plugin.
+                        return;
+                    };
+                    match super::crypto_methods::decode_rtps_message_if_protected(
+                        data_message,
+                        header_guid_prefix,
+                        srtps_prefix.pre_shared_key_flag(),
+                        crypto,
+                        crypto_handles,
+                    ) {
+                        Ok(Some(plain_bytes)) => (Some(plain_bytes), true),
+                        _ => return,
+                    }
                 }
-            }
-            _ => (None, false),
-        };
+                _ => (None, false),
+            };
 
         let working_message = decoded_rtps_bytes.as_deref().unwrap_or(data_message);
         let Ok(rtps_message) = RtpsMessageRead::try_from(working_message) else {
@@ -1813,14 +1805,12 @@ impl DcpsDomainParticipant {
                     let Some(crypto) = crypto_plugin.as_deref_mut() else {
                         continue;
                     };
-                    let Some(decoded_bytes) =
-                        super::crypto_methods::decode_secure_submessage_group(
-                            group,
-                            message_receiver.source_guid_prefix(),
-                            crypto,
-                            crypto_handles,
-                        )
-                    else {
+                    let Some(decoded_bytes) = super::crypto_methods::decode_secure_submessage_group(
+                        group,
+                        message_receiver.source_guid_prefix(),
+                        crypto,
+                        crypto_handles,
+                    ) else {
                         continue;
                     };
                     for plain_submsg in
@@ -2155,10 +2145,8 @@ impl DcpsDomainParticipant {
             {
                 continue;
             }
-            let (requires_submsg, requires_payload) = dr
-                .security_config
-                .as_ref()
-                .map_or((false, false), |c| {
+            let (requires_submsg, requires_payload) =
+                dr.security_config.as_ref().map_or((false, false), |c| {
                     (c.is_submessage_protected, c.is_payload_protected)
                 });
             if requires_submsg && !was_submessage_protected {
@@ -2455,10 +2443,8 @@ impl DcpsDomainParticipant {
             {
                 continue;
             }
-            let (requires_submsg, requires_payload) = dr
-                .security_config
-                .as_ref()
-                .map_or((false, false), |c| {
+            let (requires_submsg, requires_payload) =
+                dr.security_config.as_ref().map_or((false, false), |c| {
                     (c.is_submessage_protected, c.is_payload_protected)
                 });
             if requires_submsg && !was_submessage_protected {
@@ -2478,7 +2464,9 @@ impl DcpsDomainParticipant {
                         .and_then(|wp| {
                             wp.frag_buffer()
                                 .iter()
-                                .find(|f| f.writer_sn() == seq_num && f.fragment_starting_num() == 1)
+                                .find(|f| {
+                                    f.writer_sn() == seq_num && f.fragment_starting_num() == 1
+                                })
                                 .map(|f| f.inline_qos().data().to_vec())
                         })
                 };
@@ -2555,15 +2543,6 @@ impl DcpsDomainParticipant {
                 message_receiver.source_timestamp(),
             );
         }
-    }
-
-    pub fn write_messages(
-        &mut self,
-        now: Time,
-        transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
-    ) {
-        let empty_handles = super::crypto_methods::CryptoHandles::<()>::default();
-        self.write_messages_secure(now, transport_participant, None, &empty_handles);
     }
 
     pub fn write_messages_secure<Crypto: Cryptographic>(
