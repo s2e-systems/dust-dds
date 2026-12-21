@@ -743,8 +743,9 @@ impl DcpsDomainParticipant {
                                         participant_key: crate::builtin_topics::BuiltInTopicKey {
                                             value: participant_instance_handle.into(),
                                         },
-                                        topic_name: data_writer.topic_name.to_string().into(),
-                                        type_name: topic.type_name.to_string().into(),
+                                        topic_name: String::from(data_writer.topic_name.as_ref())
+                                            .into(),
+                                        type_name: String::from(topic.type_name.as_ref()).into(),
                                         type_information: None,
                                         durability: data_writer.qos.durability.clone(),
                                         deadline: data_writer.qos.deadline.clone(),

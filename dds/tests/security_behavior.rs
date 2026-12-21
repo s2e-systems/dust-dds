@@ -3007,7 +3007,9 @@ fn remote_participant_authorized_when_is_access_protected_false_and_validate_rem
             break;
         }
         if start.elapsed() > std::time::Duration::from_secs(10) {
-            panic!("Authorization with is_access_protected=false timed out (validate_succeeds=true)");
+            panic!(
+                "Authorization with is_access_protected=false timed out (validate_succeeds=true)"
+            );
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -3093,7 +3095,9 @@ fn remote_participant_authorized_when_is_access_protected_false_and_validate_rem
             break;
         }
         if start.elapsed() > std::time::Duration::from_secs(10) {
-            panic!("Authorization with is_access_protected=false timed out (validate_succeeds=false)");
+            panic!(
+                "Authorization with is_access_protected=false timed out (validate_succeeds=false)"
+            );
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -3900,8 +3904,7 @@ fn authenticated_remote_datawriter_matches_when_write_protected_checks_succeed()
                     })
                 })),
                 check_remote_datawriter_fn: Some(Box::new(move |perm, dom, pub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, pub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, pub_data.topic_name().to_string()));
                     Ok(())
                 })),
                 check_local_datareader_match_fn: Some(Box::new(
@@ -4044,8 +4047,7 @@ fn authenticated_remote_datawriter_not_matched_when_check_remote_datawriter_fail
                     })
                 })),
                 check_remote_datawriter_fn: Some(Box::new(move |perm, dom, pub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, pub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, pub_data.topic_name().to_string()));
                     Err(SecurityException::default())
                 })),
                 check_local_datareader_match_fn: Some(Box::new(move |_, _, _, _| {
@@ -4181,8 +4183,7 @@ fn authenticated_remote_datawriter_not_matched_when_check_local_datareader_match
                     })
                 })),
                 check_remote_datawriter_fn: Some(Box::new(move |perm, dom, pub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, pub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, pub_data.topic_name().to_string()));
                     Ok(())
                 })),
                 check_local_datareader_match_fn: Some(Box::new(
@@ -4322,8 +4323,7 @@ fn authenticated_remote_datareader_matches_when_read_protected_checks_succeed() 
                     })
                 })),
                 check_remote_datareader_fn: Some(Box::new(move |perm, dom, sub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, sub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, sub_data.topic_name().to_string()));
                     Ok(CheckRemoteDataReaderOut { relay_only: true })
                 })),
                 check_local_datawriter_match_fn: Some(Box::new(
@@ -4466,8 +4466,7 @@ fn authenticated_remote_datareader_not_matched_when_check_remote_datareader_fail
                     })
                 })),
                 check_remote_datareader_fn: Some(Box::new(move |perm, dom, sub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, sub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, sub_data.topic_name().to_string()));
                     Err(SecurityException::default())
                 })),
                 check_local_datawriter_match_fn: Some(Box::new(move |_, _, _, _| {
@@ -4604,8 +4603,7 @@ fn authenticated_remote_datareader_not_matched_when_check_local_datawriter_match
                     })
                 })),
                 check_remote_datareader_fn: Some(Box::new(move |perm, dom, sub_data| {
-                    *r_args.lock().unwrap() =
-                        Some((*perm, dom, sub_data.topic_name().to_string()));
+                    *r_args.lock().unwrap() = Some((*perm, dom, sub_data.topic_name().to_string()));
                     Ok(CheckRemoteDataReaderOut { relay_only: true })
                 })),
                 check_local_datawriter_match_fn: Some(Box::new(
