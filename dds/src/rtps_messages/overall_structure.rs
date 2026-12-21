@@ -524,12 +524,7 @@ pub fn extract_secure_submessage_group(data: &[u8]) -> Option<(&[u8], &[u8])> {
     // 2. Middle submessage (SEC_BODY or plain submessage)
     let mid_hdr = SubmessageHeaderRead::try_read_from_bytes(&mut cursor).ok()?;
     let mut mid_len = mid_hdr.submessage_length() as usize;
-    if mid_len == 0
-        && matches!(
-            mid_hdr.submessage_id(),
-            DATA | DATA_FRAG | SEC_BODY
-        )
-    {
+    if mid_len == 0 && matches!(mid_hdr.submessage_id(), DATA | DATA_FRAG | SEC_BODY) {
         mid_len = cursor.len();
     }
     if cursor.len() < mid_len {

@@ -14,6 +14,8 @@ use crate::{
         xtypes_glue::key_and_instance_handle::{
             KeyHolderData, KeyHolderType, get_instance_handle_from_dynamic_data_and_key_holder,
             get_instance_handle_from_key_holder_data,
+            get_md5_key_hash_from_dynamic_data_and_key_holder,
+            get_md5_key_hash_from_key_holder_data,
         },
     },
     infrastructure::{
@@ -288,6 +290,16 @@ impl DcpsDomainParticipant {
             group_seq_num,
         );
         if res.is_ok() {
+            if data_writer
+                .security_config
+                .as_ref()
+                .is_some_and(|c| c.is_key_protected)
+            {
+                let md5_key_hash = get_md5_key_hash_from_key_holder_data(&key_holder_data)?;
+                if let Some(change) = data_writer.changes_mut().last_mut() {
+                    change.inline_qos.instance_handle = Some(md5_key_hash);
+                }
+            }
             write_stateful_writer_messages(data_writer, now, transport_participant);
             data_writer.prune_obsolete_changes();
         }
@@ -439,6 +451,20 @@ impl DcpsDomainParticipant {
             group_coherent_set,
             group_seq_num,
         )?;
+        if !data_writer.key_holder_type.is_empty()
+            && data_writer
+                .security_config
+                .as_ref()
+                .is_some_and(|c| c.is_key_protected)
+        {
+            let md5_key_hash = get_md5_key_hash_from_dynamic_data_and_key_holder(
+                dynamic_data,
+                &data_writer.key_holder_type,
+            )?;
+            if let Some(change) = data_writer.changes_mut().last_mut() {
+                change.inline_qos.instance_handle = Some(md5_key_hash);
+            }
+        }
 
         write_stateful_writer_messages(data_writer, now, transport_participant);
         data_writer.prune_obsolete_changes();
@@ -518,6 +544,16 @@ impl DcpsDomainParticipant {
             group_seq_num,
         );
         if res.is_ok() {
+            if data_writer
+                .security_config
+                .as_ref()
+                .is_some_and(|c| c.is_key_protected)
+            {
+                let md5_key_hash = get_md5_key_hash_from_key_holder_data(&key_holder_data)?;
+                if let Some(change) = data_writer.changes_mut().last_mut() {
+                    change.inline_qos.instance_handle = Some(md5_key_hash);
+                }
+            }
             write_stateful_writer_messages(data_writer, now, transport_participant);
             data_writer.prune_obsolete_changes();
         }

@@ -705,7 +705,7 @@ mod tests {
 
         let extra_param: &[u8] = &[
             0x06, 0x00, 4, 0, // parameterId = 6, length = 4
-            10, 11, 12, 13,   // value
+            10, 11, 12, 13, // value
         ];
         let change = CacheChangeWrite {
             writer_guid: Guid::new([1; 12], EntityId::new([2, 3, 4], 5)),

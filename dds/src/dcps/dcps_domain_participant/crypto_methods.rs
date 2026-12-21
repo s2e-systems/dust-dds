@@ -1393,3 +1393,317 @@ impl DcpsDomainParticipant {
         Ok(key_revision)
     }
 }
+
+const CRYPTO_OVERHEAD_MARGIN: usize = 512;
+
+impl<Crypto: Cryptographic> CryptoHandles<Crypto> {
+    pub(crate) fn local_datawriter_handle(
+        &self,
+        writer_guid: Guid,
+    ) -> Option<&<Crypto as CryptoKeyFactory>::DatawriterCryptoHandle> {
+        self.local_builtin_writers
+            .iter()
+            .find(|(eid, _)| *eid == writer_guid.entity_id())
+            .map(|(_, h)| h)
+            .or_else(|| {
+                self.local_user_writers
+                    .iter()
+                    .find(|(g, _)| *g == writer_guid)
+                    .map(|(_, h)| h)
+            })
+    }
+
+    pub(crate) fn local_datareader_handle(
+        &self,
+        reader_guid: Guid,
+    ) -> Option<&<Crypto as CryptoKeyFactory>::DatareaderCryptoHandle> {
+        self.local_builtin_readers
+            .iter()
+            .find(|(eid, _)| *eid == reader_guid.entity_id())
+            .map(|(_, h)| h)
+            .or_else(|| {
+                self.local_user_readers
+                    .iter()
+                    .find(|(g, _)| *g == reader_guid)
+                    .map(|(_, h)| h)
+            })
+    }
+
+    pub(crate) fn remote_participant_handle(
+        &self,
+        prefix: GuidPrefix,
+    ) -> Option<&<Crypto as CryptoKeyFactory>::ParticipantCryptoHandle> {
+        self.remote_participants
+            .iter()
+            .find(|r| r.guid_prefix == prefix)
+            .map(|r| &r.participant_crypto_handle)
+    }
+
+    pub(crate) fn remote_datareader_handle(
+        &self,
+        local_writer_guid: Guid,
+        remote_reader_guid: Guid,
+    ) -> Option<&<Crypto as CryptoKeyFactory>::DatareaderCryptoHandle> {
+        let remote = self
+            .remote_participants
+            .iter()
+            .find(|r| r.guid_prefix == remote_reader_guid.prefix())?;
+        remote
+            .matched_builtin_readers
+            .iter()
+            .find(|(w_eid, r_eid, _)| {
+                *w_eid == local_writer_guid.entity_id() && *r_eid == remote_reader_guid.entity_id()
+            })
+            .map(|(_, _, h)| h)
+            .or_else(|| {
+                remote
+                    .matched_user_readers
+                    .iter()
+                    .find(|(w_guid, r_guid, _)| {
+                        *w_guid == local_writer_guid && *r_guid == remote_reader_guid
+                    })
+                    .map(|(_, _, h)| h)
+            })
+    }
+
+    pub(crate) fn remote_datawriter_handle(
+        &self,
+        local_reader_guid: Guid,
+        remote_writer_guid: Guid,
+    ) -> Option<&<Crypto as CryptoKeyFactory>::DatawriterCryptoHandle> {
+        let remote = self
+            .remote_participants
+            .iter()
+            .find(|r| r.guid_prefix == remote_writer_guid.prefix())?;
+        remote
+            .matched_builtin_writers
+            .iter()
+            .find(|(r_eid, w_eid, _)| {
+                *r_eid == local_reader_guid.entity_id() && *w_eid == remote_writer_guid.entity_id()
+            })
+            .map(|(_, _, h)| h)
+            .or_else(|| {
+                remote
+                    .matched_user_writers
+                    .iter()
+                    .find(|(r_guid, w_guid, _)| {
+                        *r_guid == local_reader_guid && *w_guid == remote_writer_guid
+                    })
+                    .map(|(_, _, h)| h)
+            })
+    }
+}
+
+/// Returns `true` if a builtin endpoint requires submessage protection (§9.8.9, §9.8.11).
+pub(crate) fn is_builtin_submessage_protected(
+    entity_id: EntityId,
+    config: &ParticipantSecurityConfig,
+) -> bool {
+    match entity_id {
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER
+        | ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER => true,
+        ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_WRITER
+        | ENTITYID_SPDP_RELIABLE_BUILTIN_PARTICIPANT_SECURE_READER
+        | ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER
+        | ENTITYID_SEDP_BUILTIN_PUBLICATIONS_SECURE_READER
+        | ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER
+        | ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER
+        | ENTITYID_TL_SVC_REQ_SECURE_WRITER
+        | ENTITYID_TL_SVC_REQ_SECURE_READER
+        | ENTITYID_TL_SVC_REPLY_SECURE_WRITER
+        | ENTITYID_TL_SVC_REPLY_SECURE_READER => config.is_discovery_protected,
+        ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER
+        | ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER => config.is_liveliness_protected,
+        _ => false,
+    }
+}
+
+/// Returns `true` if the entity sends/receives RTPS bootstrapping messages (§7.5.7, §7.5.12).
+pub(crate) fn is_bootstrapping_entity(entity_id: EntityId) -> bool {
+    matches!(
+        entity_id,
+        crate::dcps::dcps_domain_participant::builtin_constants::ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER
+            | crate::dcps::dcps_domain_participant::builtin_constants::ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER
+            | crate::security::builtin_constants::ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER
+            | crate::security::builtin_constants::ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER
+            | ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_WRITER
+            | ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER
+    )
+}
+
+/// Encodes a serialized payload using `CryptoTransform::encode_serialized_payload` (§9.5.1.10.1).
+/// Returns `(encoded_payload, extra_inline_qos)` or `None` on missing handle or `SecurityException`.
+pub(crate) fn encode_payload<Crypto: Cryptographic>(
+    plain_payload: &[u8],
+    local_writer_guid: Guid,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let writer_handle = crypto_handles.local_datawriter_handle(local_writer_guid)?;
+    let mut encoded_buf = alloc::vec![0u8; plain_payload.len() + CRYPTO_OVERHEAD_MARGIN];
+    let mut extra_qos_buf = alloc::vec![0u8; CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.encode_serialized_payload(
+        plain_payload,
+        writer_handle,
+        &mut encoded_buf,
+        &mut extra_qos_buf,
+    ) {
+        Ok(out) => {
+            encoded_buf.truncate(out.encoded_buffer_len);
+            extra_qos_buf.truncate(out.extra_inline_qos_len);
+            Some((encoded_buf, extra_qos_buf))
+        }
+        Err(err) => {
+            tracing::warn!(?local_writer_guid, ?err, "encode_serialized_payload failed");
+            None
+        }
+    }
+}
+
+/// Encodes a DataWriter submessage using `CryptoTransform::encode_datawriter_submessage` (§9.5.1.10.2).
+/// Returns the encoded submessage bytes, or `None` on missing handle or `SecurityException`.
+pub(crate) fn encode_writer_submessage<Crypto: Cryptographic>(
+    plain_submessage: &[u8],
+    local_writer_guid: Guid,
+    remote_reader_guid: Guid,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Option<Vec<u8>> {
+    let writer_handle = crypto_handles.local_datawriter_handle(local_writer_guid)?;
+    let reader_handle =
+        crypto_handles.remote_datareader_handle(local_writer_guid, remote_reader_guid)?;
+    let receiving_list = core::slice::from_ref(reader_handle);
+    let mut encoded_buf = alloc::vec![0u8; plain_submessage.len() + CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.encode_datawriter_submessage(
+        plain_submessage,
+        writer_handle,
+        receiving_list,
+        0,
+        &mut encoded_buf,
+    ) {
+        Ok(out) => {
+            encoded_buf.truncate(out.encoded_rtps_submessage_len);
+            Some(encoded_buf)
+        }
+        Err(err) => {
+            tracing::warn!(
+                ?local_writer_guid,
+                ?remote_reader_guid,
+                ?err,
+                "encode_datawriter_submessage failed"
+            );
+            None
+        }
+    }
+}
+
+/// Encodes a DataReader submessage using `CryptoTransform::encode_datareader_submessage` (§9.5.1.10.3).
+/// Returns the encoded submessage bytes, or `None` on missing handle or `SecurityException`.
+pub(crate) fn encode_reader_submessage<Crypto: Cryptographic>(
+    plain_submessage: &[u8],
+    local_reader_guid: Guid,
+    remote_writer_guid: Guid,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+) -> Option<Vec<u8>> {
+    let reader_handle = crypto_handles.local_datareader_handle(local_reader_guid)?;
+    let writer_handle =
+        crypto_handles.remote_datawriter_handle(local_reader_guid, remote_writer_guid)?;
+    let receiving_list = core::slice::from_ref(writer_handle);
+    let mut encoded_buf = alloc::vec![0u8; plain_submessage.len() + CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.encode_datareader_submessage(
+        plain_submessage,
+        reader_handle,
+        receiving_list,
+        &mut encoded_buf,
+    ) {
+        Ok(len) => {
+            encoded_buf.truncate(len);
+            Some(encoded_buf)
+        }
+        Err(err) => {
+            tracing::warn!(
+                ?local_reader_guid,
+                ?remote_writer_guid,
+                ?err,
+                "encode_datareader_submessage failed"
+            );
+            None
+        }
+    }
+}
+
+/// Serializes an RTPS message and conditionally encodes it with `encode_rtps_message` (§9.5.1.10.4, §9.8.11).
+///
+/// - For bootstrapping messages (`SPDP`, `ParticipantStatelessMessage`, `ParticipantVolatileMessageSecure`):
+///   encodes only if `is_rtps_psk_protected == true`, with `transform_with_psk = true`.
+/// - For non-bootstrapping messages:
+///   encodes if `is_rtps_axk_protected == true` (`transform_with_psk = false`) or if
+///   `is_rtps_psk_protected == true` (`transform_with_psk = true`).
+///
+/// Returns:
+/// - `Ok(Some(encoded))` if the plugin produced an encoded RTPS message to send.
+/// - `Ok(None)` if no encoding is needed (caller should send the original plain message).
+/// - `Err(())` if encoding failed or a required crypto handle was missing (caller should drop).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_rtps_message_if_needed<Crypto: Cryptographic>(
+    plain_rtps_message: &[u8],
+    destination_prefix: Option<GuidPrefix>,
+    is_bootstrapping: bool,
+    crypto_plugin: &mut Crypto,
+    crypto_handles: &CryptoHandles<Crypto>,
+    participant_security_config: &ParticipantSecurityConfig,
+) -> Result<Option<Vec<u8>>, ()> {
+    let transform_with_psk = if is_bootstrapping {
+        if participant_security_config.is_rtps_psk_protected {
+            true
+        } else {
+            return Ok(None);
+        }
+    } else if participant_security_config.is_rtps_axk_protected {
+        false
+    } else if participant_security_config.is_rtps_psk_protected {
+        true
+    } else {
+        return Ok(None);
+    };
+
+    let Some(local_participant_handle) = crypto_handles.local_participant.as_ref() else {
+        return Err(());
+    };
+
+    let receiving_list = match destination_prefix {
+        Some(prefix) => match crypto_handles.remote_participant_handle(prefix) {
+            Some(h) => core::slice::from_ref(h),
+            None if transform_with_psk => &[],
+            None => {
+                tracing::warn!(
+                    ?prefix,
+                    "Missing remote participant crypto handle for RTPS encoding"
+                );
+                return Err(());
+            }
+        },
+        None => &[],
+    };
+
+    let mut encoded_buf = alloc::vec![0u8; plain_rtps_message.len() + CRYPTO_OVERHEAD_MARGIN];
+    match crypto_plugin.encode_rtps_message(
+        plain_rtps_message,
+        local_participant_handle,
+        receiving_list,
+        0,
+        transform_with_psk,
+        &mut encoded_buf,
+    ) {
+        Ok(Some(out)) => {
+            encoded_buf.truncate(out.encoded_rtps_message_len);
+            Ok(Some(encoded_buf))
+        }
+        Ok(None) => Ok(None),
+        Err(err) => {
+            tracing::warn!(?destination_prefix, ?err, "encode_rtps_message failed");
+            Err(())
+        }
+    }
+}
