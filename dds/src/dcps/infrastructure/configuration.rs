@@ -8,6 +8,7 @@ use core::time::Duration;
 pub struct DustDdsConfiguration {
     domain_tag: String,
     participant_announcement_interval: Duration,
+    participant_lease_duration: Duration,
     enable_type_information: bool,
 }
 
@@ -18,6 +19,10 @@ impl core::fmt::Debug for DustDdsConfiguration {
             .field(
                 "participant_announcement_interval",
                 &self.participant_announcement_interval,
+            )
+            .field(
+                "participant_lease_duration",
+                &self.participant_lease_duration,
             )
             .field("enable_type_information", &self.enable_type_information)
             .finish()
@@ -35,6 +40,11 @@ impl DustDdsConfiguration {
         self.participant_announcement_interval
     }
 
+    /// How long other participants consider this one alive without hearing from it.
+    pub fn participant_lease_duration(&self) -> Duration {
+        self.participant_lease_duration
+    }
+
     /// Enable type information which allows exchanging details about the types of different topics
     pub fn enable_type_information(&self) -> bool {
         self.enable_type_information
@@ -46,6 +56,7 @@ impl Default for DustDdsConfiguration {
         Self {
             domain_tag: "".to_string(),
             participant_announcement_interval: Duration::from_secs(5),
+            participant_lease_duration: Duration::from_secs(100),
             enable_type_information: true,
         }
     }
@@ -83,6 +94,16 @@ impl DustDdsConfigurationBuilder {
         participant_announcement_interval: Duration,
     ) -> Self {
         self.configuration.participant_announcement_interval = participant_announcement_interval;
+        self
+    }
+
+    /// Set how long other participants consider this one alive without hearing from it,
+    /// the leaseDuration announced in SPDP (RTPS 2.5 §8.5.3.2). Once it expires they
+    /// remove this participant and its endpoints, so a reliable writer stops waiting
+    /// for the acknowledgments of a reader whose process died. Keep it a few times the
+    /// [`participant_announcement_interval`](Self::participant_announcement_interval).
+    pub fn participant_lease_duration(mut self, participant_lease_duration: Duration) -> Self {
+        self.configuration.participant_lease_duration = participant_lease_duration;
         self
     }
 
