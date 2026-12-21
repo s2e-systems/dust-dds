@@ -1284,44 +1284,107 @@ impl dust_dds::security::plugins::cryptographic::CryptoTransform for StubCryptog
 
     fn encode_serialized_payload(
         &mut self,
-        _plain_buffer: &[u8],
+        plain_buffer: &[u8],
         _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
-        _encoded_buffer: &mut [u8],
+        encoded_buffer: &mut [u8],
         _extra_inline_qos: &mut [u8],
     ) -> Result<
         dust_dds::security::plugins::cryptographic::EncodeSerializedPayloadOut,
         SecurityException,
     > {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        encoded_buffer[..plain_buffer.len()].copy_from_slice(plain_buffer);
+        Ok(
+            dust_dds::security::plugins::cryptographic::EncodeSerializedPayloadOut {
+                encoded_buffer_len: plain_buffer.len(),
+                extra_inline_qos_len: 0,
+            },
+        )
     }
 
     fn encode_datawriter_submessage(
         &mut self,
-        _plain_rtps_submessage: &[u8],
-        _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
-        _receiving_datareader_crypto_list: &[Self::DatareaderCryptoHandle],
-        _receiving_datareader_crypto_list_index: usize,
-        _encoded_rtps_submessage: &mut [u8],
+        plain_rtps_submessage: &[u8],
+        sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
+        receiving_datareader_crypto_list: &[Self::DatareaderCryptoHandle],
+        receiving_datareader_crypto_list_index: usize,
+        encoded_rtps_submessage: &mut [u8],
     ) -> Result<
         dust_dds::security::plugins::cryptographic::EncodeDatawriterSubmessageOut,
         SecurityException,
     > {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        // SEC_PREFIX (0x31): flags=0x01, len=20 (4 kind + 4 key_id + 12 extra: 1 cat + 8 writer + 3 pad)
+        let reader_handle = receiving_datareader_crypto_list
+            .get(receiving_datareader_crypto_list_index)
+            .copied()
+            .unwrap_or(0);
+        let mut out = 0;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0x31, 0x01, 20, 0]);
+        out += 4;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0, 0, 0, 1]); // transform_kind
+        out += 4;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0, 0, 0, 0]); // transform_key_id
+        out += 4;
+        encoded_rtps_submessage[out] = 1; // DatawriterSubmessage
+        out += 1;
+        encoded_rtps_submessage[out..out + 8]
+            .copy_from_slice(&sending_datawriter_crypto.to_le_bytes());
+        out += 8;
+        encoded_rtps_submessage[out..out + 3].copy_from_slice(&reader_handle.to_le_bytes()[..3]);
+        out += 3;
+        // SEC_BODY (0x30)
+        let body_len = plain_rtps_submessage.len() as u16;
+        encoded_rtps_submessage[out..out + 2].copy_from_slice(&[0x30, 0x01]);
+        encoded_rtps_submessage[out + 2..out + 4].copy_from_slice(&body_len.to_le_bytes());
+        out += 4;
+        encoded_rtps_submessage[out..out + plain_rtps_submessage.len()]
+            .copy_from_slice(plain_rtps_submessage);
+        out += plain_rtps_submessage.len();
+        Ok(
+            dust_dds::security::plugins::cryptographic::EncodeDatawriterSubmessageOut {
+                encoded_rtps_submessage_len: out,
+                receiving_datareader_crypto_list_index: receiving_datareader_crypto_list_index + 1,
+            },
+        )
     }
 
     fn encode_datareader_submessage(
         &mut self,
-        _plain_rtps_submessage: &[u8],
-        _sending_datareader_crypto: &Self::DatareaderCryptoHandle,
-        _receiving_datawriter_crypto_list: &[Self::DatawriterCryptoHandle],
-        _encoded_rtps_submessage: &mut [u8],
+        plain_rtps_submessage: &[u8],
+        sending_datareader_crypto: &Self::DatareaderCryptoHandle,
+        receiving_datawriter_crypto_list: &[Self::DatawriterCryptoHandle],
+        encoded_rtps_submessage: &mut [u8],
     ) -> Result<usize, SecurityException> {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        let writer_handle = receiving_datawriter_crypto_list
+            .first()
+            .copied()
+            .unwrap_or(0);
+        let mut out = 0;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0x31, 0x01, 20, 0]);
+        out += 4;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0, 0, 0, 2]);
+        out += 4;
+        encoded_rtps_submessage[out..out + 4].copy_from_slice(&[0, 0, 0, 0]);
+        out += 4;
+        encoded_rtps_submessage[out] = 2; // DatareaderSubmessage
+        out += 1;
+        encoded_rtps_submessage[out..out + 8].copy_from_slice(&writer_handle.to_le_bytes());
+        out += 8;
+        encoded_rtps_submessage[out..out + 3]
+            .copy_from_slice(&sending_datareader_crypto.to_le_bytes()[..3]);
+        out += 3;
+        let body_len = plain_rtps_submessage.len() as u16;
+        encoded_rtps_submessage[out..out + 2].copy_from_slice(&[0x30, 0x01]);
+        encoded_rtps_submessage[out + 2..out + 4].copy_from_slice(&body_len.to_le_bytes());
+        out += 4;
+        encoded_rtps_submessage[out..out + plain_rtps_submessage.len()]
+            .copy_from_slice(plain_rtps_submessage);
+        out += plain_rtps_submessage.len();
+        Ok(out)
     }
 
     fn encode_rtps_message(
         &mut self,
-        _plain_rtps_message: &[u8],
+        plain_rtps_message: &[u8],
         _sending_participant_crypto: &Self::ParticipantCryptoHandle,
         _receiving_participant_crypto_list: &[Self::ParticipantCryptoHandle],
         _receiving_participant_crypto_list_index: usize,
@@ -1331,22 +1394,24 @@ impl dust_dds::security::plugins::cryptographic::CryptoTransform for StubCryptog
         Option<dust_dds::security::plugins::cryptographic::EncodeRtpsMessageOut>,
         SecurityException,
     > {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        let _ = plain_rtps_message;
+        Ok(None)
     }
 
     fn decode_rtps_message(
         &mut self,
-        _encoded_rtps_message: &[u8],
+        encoded_rtps_message: &[u8],
         _receiving_participant_crypto: &Self::ParticipantCryptoHandle,
         _sending_participant_crypto: &Self::ParticipantCryptoHandle,
-        _plain_rtps_message: &mut [u8],
+        plain_rtps_message: &mut [u8],
     ) -> Result<usize, SecurityException> {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        plain_rtps_message[..encoded_rtps_message.len()].copy_from_slice(encoded_rtps_message);
+        Ok(encoded_rtps_message.len())
     }
 
     fn preprocess_secure_submsg(
         &mut self,
-        _encoded_rtps_submessage: &[u8],
+        encoded_rtps_submessage: &[u8],
         _receiving_participant_crypto: &Self::ParticipantCryptoHandle,
         _sending_participant_crypto: &Self::ParticipantCryptoHandle,
     ) -> Result<
@@ -1356,37 +1421,76 @@ impl dust_dds::security::plugins::cryptographic::CryptoTransform for StubCryptog
         >,
         SecurityException,
     > {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        if encoded_rtps_submessage.len() < 24 || encoded_rtps_submessage[0] != 0x31 {
+            return Err(SecurityException {
+                message: "invalid secure submessage".into(),
+                code: 1,
+                minor_code: 0,
+            });
+        }
+        let cat = match encoded_rtps_submessage[12] {
+            1 => dust_dds::security::types::SecureSubmessageCategory::DatawriterSubmessage,
+            2 => dust_dds::security::types::SecureSubmessageCategory::DatareaderSubmessage,
+            _ => dust_dds::security::types::SecureSubmessageCategory::InfoSubmessage,
+        };
+        let writer_handle = u64::from_le_bytes(encoded_rtps_submessage[13..21].try_into().unwrap());
+        let mut r_bytes = [0u8; 8];
+        r_bytes[..3].copy_from_slice(&encoded_rtps_submessage[21..24]);
+        let reader_handle = u64::from_le_bytes(r_bytes);
+        Ok(
+            dust_dds::security::plugins::cryptographic::PreprocessSecureSubmsgOut {
+                secure_submessage_category: cat,
+                datawriter_crypto: writer_handle,
+                datareader_crypto: reader_handle,
+            },
+        )
     }
 
     fn decode_datawriter_submessage(
         &mut self,
-        _encoded_rtps_submessage: &[u8],
+        encoded_rtps_submessage: &[u8],
         _receiving_datareader_crypto: &Self::DatareaderCryptoHandle,
         _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
-        _plain_rtps_submessage: &mut [u8],
+        plain_rtps_submessage: &mut [u8],
     ) -> Result<usize, SecurityException> {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        if encoded_rtps_submessage.len() < 28 || encoded_rtps_submessage[24] != 0x30 {
+            return Err(SecurityException {
+                message: "invalid SEC_BODY".into(),
+                code: 2,
+                minor_code: 0,
+            });
+        }
+        let body_len =
+            u16::from_le_bytes([encoded_rtps_submessage[26], encoded_rtps_submessage[27]]) as usize;
+        let body = &encoded_rtps_submessage[28..28 + body_len];
+        plain_rtps_submessage[..body.len()].copy_from_slice(body);
+        Ok(body.len())
     }
 
     fn decode_datareader_submessage(
         &mut self,
-        _encoded_rtps_submessage: &[u8],
+        encoded_rtps_submessage: &[u8],
         _receiving_datawriter_crypto: &Self::DatawriterCryptoHandle,
         _sending_datareader_crypto: &Self::DatareaderCryptoHandle,
-        _plain_rtps_submessage: &mut [u8],
+        plain_rtps_submessage: &mut [u8],
     ) -> Result<usize, SecurityException> {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        self.decode_datawriter_submessage(
+            encoded_rtps_submessage,
+            _sending_datareader_crypto,
+            _receiving_datawriter_crypto,
+            plain_rtps_submessage,
+        )
     }
 
     fn decode_serialized_payload(
         &mut self,
-        _encoded_buffer: &[u8],
+        encoded_buffer: &[u8],
         _inline_qos: &[u8],
         _receiving_reader_crypto: &Self::DatareaderCryptoHandle,
         _sending_datawriter_crypto: &Self::DatawriterCryptoHandle,
-        _plain_buffer: &mut [u8],
+        plain_buffer: &mut [u8],
     ) -> Result<usize, SecurityException> {
-        unreachable!("CryptoTransform not invoked in 9.8.9/9.8.10 tests")
+        plain_buffer[..encoded_buffer.len()].copy_from_slice(encoded_buffer);
+        Ok(encoded_buffer.len())
     }
 }

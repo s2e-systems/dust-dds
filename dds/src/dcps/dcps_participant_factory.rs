@@ -622,6 +622,12 @@ impl DcpsParticipantFactory {
                     }
                     Either3::C(data) => {
                         let now = clock_clone.now();
+                        dcps_participant.handle_data_secure(
+                            data,
+                            now,
+                            security.as_mut().map(|s| &mut s.cryptographic_plugin),
+                            &crypto_handles,
+                        );
                         let (auth_plugin, access_control_plugin, crypto_plugin) =
                             match security.as_mut() {
                                 Some(s) => (
@@ -631,7 +637,6 @@ impl DcpsParticipantFactory {
                                 ),
                                 None => (None, None, None),
                             };
-                        dcps_participant.handle_data(data, now);
                         dcps_participant.process_builtin_cache_changes(
                             now,
                             domain_tag.clone(),
@@ -652,7 +657,12 @@ impl DcpsParticipantFactory {
                         );
                         dcps_participant
                             .request_topic_type_representation(now, &mut transport_participant);
-                        dcps_participant.write_messages(now, &mut transport_participant);
+                        dcps_participant.write_messages_secure(
+                            now,
+                            &mut transport_participant,
+                            security.as_mut().map(|s| &mut s.cryptographic_plugin),
+                            &crypto_handles,
+                        );
                     }
                 }
             }

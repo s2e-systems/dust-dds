@@ -531,7 +531,7 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
-        crypto_plugin: Option<&mut Crypto>,
+        mut crypto_plugin: Option<&mut Crypto>,
         crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
             Crypto,
         >,
@@ -563,12 +563,17 @@ impl DcpsDomainParticipant {
                     remote_handles,
                     prefix,
                 );
-                if let Some(crypto) = crypto_plugin {
+                if let Some(crypto) = crypto_plugin.as_deref_mut() {
                     self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
                 }
                 self.remove_discovered_participant(&handle, now);
                 self.process_pending_write_samples(now, transport_participant);
-                self.write_messages(now, transport_participant);
+                self.write_messages_secure(
+                    now,
+                    transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
             TimedEvent::CheckMissedReaderDeadline {
                 subscriber_handle,
@@ -613,7 +618,12 @@ impl DcpsDomainParticipant {
                     }
                 }
                 self.process_pending_write_samples(now, transport_participant);
-                self.write_messages(now, transport_participant);
+                self.write_messages_secure(
+                    now,
+                    transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
             TimedEvent::RemoveStaleReaderSamples {
                 subscriber_handle,
@@ -661,16 +671,31 @@ impl DcpsDomainParticipant {
                 }
             }
             TimedEvent::SendBuiltinWriterHeartbeat { writer_handle } => {
+                let participant_config = self
+                    .security_info
+                    .as_ref()
+                    .map(|s| &s.participant_security_config);
                 for dw in self
                     .domain_participant
                     .builtin_publisher
                     .stateful_data_writer_list_mut()
                 {
                     if dw.instance_handle == writer_handle {
-                        super::communication_methods::write_stateful_writer_messages(
+                        let is_submessage_protected = participant_config.is_some_and(|cfg| {
+                            super::crypto_methods::is_builtin_submessage_protected(
+                                dw.transport_writer.guid().entity_id(),
+                                cfg,
+                            )
+                        });
+                        super::communication_methods::write_stateful_writer_messages_secure(
                             dw,
+                            false,
+                            is_submessage_protected,
                             now,
                             transport_participant,
+                            crypto_plugin,
+                            crypto_handles,
+                            participant_config,
                         );
                         break;
                     }
@@ -680,6 +705,10 @@ impl DcpsDomainParticipant {
                 publisher_handle,
                 writer_handle,
             } => {
+                let participant_config = self
+                    .security_info
+                    .as_ref()
+                    .map(|s| &s.participant_security_config);
                 if let Some(publisher) = self
                     .domain_participant
                     .user_defined_publisher_list
@@ -691,10 +720,19 @@ impl DcpsDomainParticipant {
                         .iter_mut()
                         .find(|w| w.instance_handle == writer_handle)
                     {
-                        super::communication_methods::write_stateful_writer_messages(
-                            dw,
+                        let (is_payload_protected, is_submessage_protected) =
+                            dw.security_config.as_ref().map_or((false, false), |c| {
+                                (c.is_payload_protected, c.is_submessage_protected)
+                            });
+                        super::communication_methods::write_stateful_writer_messages_secure(
+                            &mut dw.writer,
+                            is_payload_protected,
+                            is_submessage_protected,
                             now,
                             transport_participant,
+                            crypto_plugin,
+                            crypto_handles,
+                            participant_config,
                         );
                     }
                 }

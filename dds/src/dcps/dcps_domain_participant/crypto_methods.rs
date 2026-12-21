@@ -331,6 +331,7 @@ impl DcpsDomainParticipant {
     pub(crate) fn send_volatile_crypto_tokens<Crypto: Cryptographic>(
         &mut self,
         crypto_plugin: &mut Crypto,
+        crypto_handles: &CryptoHandles<Crypto>,
         destination_participant_guid: Guid,
         destination_endpoint_guid: Guid,
         source_endpoint_guid: Guid,
@@ -364,6 +365,10 @@ impl DcpsDomainParticipant {
             tokens.iter().map(|t| t.0.clone()).collect(),
         );
 
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         if let Ok(serialized_data) = serialize_cdr2_le(&msg.create_dynamic_sample()) {
             if let Some(w) = &mut self
                 .domain_participant
@@ -379,10 +384,15 @@ impl DcpsDomainParticipant {
                     None,
                 )
                 .ok();
-                super::communication_methods::write_stateful_writer_messages(
+                super::communication_methods::write_stateful_writer_messages_secure(
                     w,
+                    false,
+                    true,
                     now,
                     transport_participant,
+                    Some(crypto_plugin),
+                    crypto_handles,
+                    participant_config,
                 );
             }
         }
@@ -675,6 +685,7 @@ impl DcpsDomainParticipant {
         if let Some(tokens) = participant_tokens_to_send {
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 remote_guid,
                 GUID_UNKNOWN,
                 GUID_UNKNOWN,
@@ -688,6 +699,7 @@ impl DcpsDomainParticipant {
         for (source_endpoint_guid, destination_endpoint_guid, tokens) in outgoing_writer_tokens {
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 remote_guid,
                 destination_endpoint_guid,
                 source_endpoint_guid,
@@ -701,6 +713,7 @@ impl DcpsDomainParticipant {
         for (source_endpoint_guid, destination_endpoint_guid, tokens) in outgoing_reader_tokens {
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 remote_guid,
                 destination_endpoint_guid,
                 source_endpoint_guid,
@@ -789,6 +802,7 @@ impl DcpsDomainParticipant {
             );
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 remote_participant_guid,
                 remote_reader_guid,
                 local_writer_guid,
@@ -883,6 +897,7 @@ impl DcpsDomainParticipant {
             );
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 remote_participant_guid,
                 remote_writer_guid,
                 local_reader_guid,
@@ -1379,6 +1394,7 @@ impl DcpsDomainParticipant {
         for (dest_p, dest_e, src_e, class_id, tokens) in messages {
             self.send_volatile_crypto_tokens(
                 crypto_plugin,
+                crypto_handles,
                 dest_p,
                 dest_e,
                 src_e,
@@ -1722,7 +1738,10 @@ pub(crate) fn decode_rtps_message_if_protected<Crypto: Cryptographic>(
     crypto_handles: &CryptoHandles<Crypto>,
 ) -> Result<Option<Vec<u8>>, ()> {
     let Some(local_participant_handle) = crypto_handles.local_participant.as_ref() else {
-        tracing::warn!(?source_guid_prefix, "Missing local participant crypto handle for RTPS decoding");
+        tracing::warn!(
+            ?source_guid_prefix,
+            "Missing local participant crypto handle for RTPS decoding"
+        );
         return Err(());
     };
     let remote_participant_handle = crypto_handles
@@ -1733,7 +1752,10 @@ pub(crate) fn decode_rtps_message_if_protected<Crypto: Cryptographic>(
             None
         });
     let Some(remote_participant_handle) = remote_participant_handle else {
-        tracing::warn!(?source_guid_prefix, "Missing remote participant crypto handle for RTPS decoding");
+        tracing::warn!(
+            ?source_guid_prefix,
+            "Missing remote participant crypto handle for RTPS decoding"
+        );
         return Err(());
     };
 
