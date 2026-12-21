@@ -33,11 +33,19 @@ pub struct SequenceNumberSet {
 }
 
 impl SequenceNumberSet {
+    /// Numbers outside `base..base + 256`, which the 256-bit bitmap can't hold, are
+    /// left out.
     pub fn new(base: SequenceNumber, set: impl IntoIterator<Item = SequenceNumber>) -> Self {
         let mut bitmap = [0; 8];
         let mut num_bits = 0;
         for sequence_number in set {
-            let delta_n = (sequence_number - base) as u32;
+            let Some(delta_n) = sequence_number
+                .checked_sub(base)
+                .filter(|delta_n| (0..256).contains(delta_n))
+            else {
+                continue;
+            };
+            let delta_n = delta_n as u32;
             let bitmap_num = delta_n / 32;
             bitmap[bitmap_num as usize] |= 1 << (31 - delta_n % 32);
             if delta_n + 1 > num_bits {
@@ -126,11 +134,18 @@ pub struct FragmentNumberSet {
 }
 
 impl FragmentNumberSet {
+    /// Numbers outside `base..base + 256`, which the 256-bit bitmap can't hold, are
+    /// left out.
     pub fn new(base: FragmentNumber, set: impl IntoIterator<Item = FragmentNumber>) -> Self {
         let mut bitmap = [0; 8];
         let mut num_bits = 0;
         for fragment_number in set {
-            let delta_n = fragment_number - base;
+            let Some(delta_n) = fragment_number
+                .checked_sub(base)
+                .filter(|&delta_n| delta_n < 256)
+            else {
+                continue;
+            };
             let bitmap_num = delta_n / 32;
             bitmap[bitmap_num as usize] |= 1 << (31 - delta_n % 32);
             if delta_n + 1 > num_bits {
@@ -151,6 +166,9 @@ impl FragmentNumberSet {
     ) -> RtpsMessageResult<Self> {
         let base = FragmentNumber::try_read_from_bytes(data, endianness)?;
         let num_bits = u32::try_read_from_bytes(data, endianness)?;
+        if num_bits > 256 {
+            return Err(RtpsMessageError::InvalidData);
+        }
         let number_of_bitmap_elements = num_bits.div_ceil(32) as usize; //In standard referred to as "M"
         let mut bitmap = [0; 8];
 
@@ -1031,6 +1049,34 @@ mod tests {
             0, 0, 0, 0, // numBits (unsigned long)
         ][..], &Endianness::LittleEndian).unwrap();
         assert_eq!(expected, result);
+    }
+
+    #[test]
+    fn number_sets_leave_out_numbers_the_bitmap_cannot_hold() {
+        let seq_num_set = SequenceNumberSet::new(100, [99, 100, 355, 356, i64::MIN]);
+        assert_eq!(seq_num_set.set().collect::<Vec<_>>(), [100, 355]);
+
+        let fragment_number_set = FragmentNumberSet::new(2, [1, 2, 257, 258, 400]);
+        assert_eq!(fragment_number_set.set().collect::<Vec<_>>(), [2, 257]);
+    }
+
+    #[test]
+    fn deserialize_fragment_number_set_too_many_bits() {
+        #[rustfmt::skip]
+        let result = FragmentNumberSet::try_read_from_bytes(&mut &[
+            2, 0, 0, 0, // bitmapBase: (unsigned long)
+            1, 1, 0, 0, // numBits (unsigned long): 257
+            0xff, 0xff, 0xff, 0xff, // bitmap[0] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[1] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[2] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[3] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[4] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[5] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[6] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[7] (long)
+            0xff, 0xff, 0xff, 0xff, // bitmap[8] (long)
+        ][..], &Endianness::LittleEndian);
+        assert!(result.is_err());
     }
 
     #[test]
