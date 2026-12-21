@@ -169,6 +169,7 @@ pub struct ParticipantSockets {
     socket_v6: Option<UdpSocket>,
     v4_multicast_addresses: Vec<Ipv4Addr>,
     v6_multicast_indices: Vec<u32>,
+    unicast_route: UnicastRoute,
     write_buffer: Box<[u8; MAX_DATAGRAM_SIZE]>,
     write_buffer_len: usize,
     sockets: [Option<mio::net::UdpSocket>; NUM_SOCKETS],
@@ -288,6 +289,7 @@ impl RtpsParticipant for ParticipantSockets {
             v4_multicast_addresses: &self.v4_multicast_addresses,
             v6_multicast_indices: &self.v6_multicast_indices,
             locator,
+            unicast_route: &self.unicast_route,
             buffer: &mut self.write_buffer,
             buffer_len: &mut self.write_buffer_len,
         }
@@ -395,6 +397,7 @@ pub struct UdpWriter<'a> {
     v4_multicast_addresses: &'a [Ipv4Addr],
     v6_multicast_indices: &'a [u32],
     locator: &'a [Locator],
+    unicast_route: &'a UnicastRoute,
     buffer: &'a mut [u8; MAX_DATAGRAM_SIZE],
     buffer_len: &'a mut usize,
 }
@@ -413,7 +416,16 @@ impl<'a> Write for UdpWriter<'a> {
             return;
         }
         let data = &self.buffer[..*self.buffer_len];
+        let unicast_v4 = self.unicast_route.select_v4(self.locator);
         for &destination_locator in self.locator {
+            if let Some(selected) = unicast_v4 {
+                if destination_locator.kind() == LOCATOR_KIND_UDP_V4
+                    && !UdpLocator(destination_locator).is_multicast()
+                    && destination_locator != selected
+                {
+                    continue;
+                }
+            }
             match destination_locator.kind() {
                 LOCATOR_KIND_UDP_V4 => {
                     if let Some(socket) = self.socket_v4 {
@@ -834,6 +846,10 @@ impl Transport for RtpsUdpTransport {
             socket_v6,
             v4_multicast_addresses,
             v6_multicast_indices,
+            unicast_route: UnicastRoute::from_interfaces(
+                &interfaces,
+                &NetworkInterface::show().unwrap_or_default(),
+            ),
             write_buffer: Box::new([0; MAX_DATAGRAM_SIZE]),
             write_buffer_len: 0,
             sockets,
@@ -889,6 +905,75 @@ impl Locator {
     }
 }
 
+/// Which of a remote endpoint's unicast UDPv4 locators to send to.
+///
+/// A remote participant announces one unicast locator per network interface. They
+/// are alternatives, locators that "can be used to send messages" to the endpoint
+/// (RTPS 2.5 §8.4.7.5), so sending to every one of them multiplies the traffic by
+/// the number of interfaces. One is chosen when that is safe:
+///
+/// 1. If every locator is an address of this host, the endpoint is on this host:
+///    the first one.
+/// 2. Otherwise, the first locator in the subnet of one of the transport's
+///    interfaces that is not an address of this host. Private addresses that every
+///    host has (such as a container bridge's) could otherwise lead back here.
+/// 3. Otherwise, none is chosen and the message goes to all of them.
+#[derive(Debug, Default)]
+struct UnicastRoute {
+    /// Addresses and netmasks of the interfaces the transport uses.
+    subnets: Vec<(Ipv4Addr, Ipv4Addr)>,
+    /// Every IPv4 address of this host, on any interface.
+    host: Vec<Ipv4Addr>,
+}
+
+impl UnicastRoute {
+    fn from_interfaces(used: &[NetworkInterface], all: &[NetworkInterface]) -> Self {
+        let v4 = |interfaces: &[NetworkInterface]| -> Vec<(Ipv4Addr, Option<Ipv4Addr>)> {
+            interfaces
+                .iter()
+                .flat_map(|i| {
+                    i.addr.iter().filter_map(|a| match a {
+                        Addr::V4(v4) => Some((v4.ip, v4.netmask)),
+                        Addr::V6(_) => None,
+                    })
+                })
+                .collect()
+        };
+        Self {
+            subnets: v4(used)
+                .into_iter()
+                .filter_map(|(ip, mask)| mask.map(|m| (ip, m)))
+                .collect(),
+            host: v4(all).into_iter().map(|(ip, _)| ip).collect(),
+        }
+    }
+
+    fn select_v4(&self, locators: &[Locator]) -> Option<Locator> {
+        let unicast = || {
+            locators
+                .iter()
+                .filter(|l| l.kind() == LOCATOR_KIND_UDP_V4 && !UdpLocator(**l).is_multicast())
+                .map(|l| {
+                    let a = l.address();
+                    (*l, Ipv4Addr::new(a[12], a[13], a[14], a[15]))
+                })
+        };
+        // Nothing to choose with fewer than two.
+        unicast().nth(1)?;
+        if unicast().all(|(_, ip)| self.host.contains(&ip)) {
+            return unicast().next().map(|(l, _)| l);
+        }
+        let in_subnet = |ip: Ipv4Addr| {
+            self.subnets.iter().any(|(local, mask)| {
+                u32::from(ip) & u32::from(*mask) == u32::from(*local) & u32::from(*mask)
+            })
+        };
+        unicast()
+            .find(|(_, ip)| !self.host.contains(ip) && in_subnet(*ip))
+            .map(|(l, _)| l)
+    }
+}
+
 struct UdpLocator(Locator);
 
 impl ToSocketAddrs for UdpLocator {
@@ -938,6 +1023,43 @@ impl UdpLocator {
 
 #[cfg(test)]
 mod tests {
+    fn v4(ip: [u8; 4], port: u32) -> Locator {
+        let mut address = [0; 16];
+        address[12..].copy_from_slice(&ip);
+        Locator::new(LOCATOR_KIND_UDP_V4, port, address)
+    }
+
+    fn route() -> super::UnicastRoute {
+        // eth0 172.28.173.187/20 (used) and docker0 172.17.0.1/16 (on the host).
+        super::UnicastRoute {
+            subnets: vec![([172, 28, 173, 187].into(), [255, 255, 240, 0].into())],
+            host: vec![
+                [127, 0, 0, 1].into(),
+                [172, 28, 173, 187].into(),
+                [172, 17, 0, 1].into(),
+            ],
+        }
+    }
+
+    #[test]
+    fn one_unicast_locator_is_chosen_when_safe() {
+        let r = route();
+        // A peer on this host: any of its locators reaches it.
+        let local = [v4([172, 28, 173, 187], 7411), v4([172, 17, 0, 1], 7411)];
+        assert_eq!(r.select_v4(&local), Some(local[0]));
+        // A peer on the eth0 subnet that also has the usual docker0 address: not the
+        // docker0 one, which is this host's own.
+        let lan = [v4([172, 17, 0, 1], 7411), v4([172, 28, 160, 5], 7411)];
+        assert_eq!(r.select_v4(&lan), Some(lan[1]));
+        // A routed peer: nothing is known to be reachable, so all of them.
+        let routed = [v4([10, 0, 0, 5], 7411), v4([172, 17, 0, 1], 7411)];
+        assert_eq!(r.select_v4(&routed), None);
+        // One locator, or multicast ones: unchanged.
+        assert_eq!(r.select_v4(&lan[1..]), None);
+        let multicast = [v4([239, 255, 0, 1], 7400), v4([239, 255, 0, 2], 7400)];
+        assert_eq!(r.select_v4(&multicast), None);
+    }
+
     use super::*;
     use core::net::Ipv6Addr;
     use dust_dds::transport::types::{LOCATOR_KIND_UDP_V4, LOCATOR_KIND_UDP_V6};
