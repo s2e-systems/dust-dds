@@ -112,9 +112,7 @@ impl UserDefinedDataReader {
         };
 
         let writer_guid: [u8; 16] = *publication_handle.as_ref();
-        self.reader
-            .transport_reader
-            .delete_matched_writer(writer_guid.into());
+        self.reader.delete_matched_writer(writer_guid.into());
 
         let instance_handles: Vec<InstanceHandle> = self
             .instances

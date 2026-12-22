@@ -354,8 +354,8 @@ impl DcpsDomainParticipant {
             .builtin_publisher
             .stateful_data_writer_list()
         {
-            if !dw.transport_writer.changes().is_empty() {
-                if let Some(hb_time) = dw.transport_writer.time_until_next_heartbeat(now) {
+            if !dw.changes().is_empty() {
+                if let Some(hb_time) = dw.time_until_next_heartbeat(now) {
                     update(
                         hb_time,
                         TimedEvent::SendBuiltinWriterHeartbeat {
@@ -451,7 +451,7 @@ impl DcpsDomainParticipant {
                 }
 
                 if let DurationKind::Finite(lifespan) = data_writer.qos.lifespan.duration {
-                    if let Some(cc) = data_writer.transport_writer.changes().first() {
+                    if let Some(cc) = data_writer.changes().first() {
                         let expiry = Time::from(cc.source_timestamp) + lifespan;
                         let remaining = if expiry > now {
                             expiry - now
@@ -486,11 +486,9 @@ impl DcpsDomainParticipant {
                 }
 
                 if data_writer.qos.reliability.kind == ReliabilityQosPolicyKind::Reliable
-                    && !data_writer.transport_writer.changes().is_empty()
+                    && !data_writer.changes().is_empty()
                 {
-                    if let Some(hb_time) =
-                        data_writer.transport_writer.time_until_next_heartbeat(now)
-                    {
+                    if let Some(hb_time) = data_writer.time_until_next_heartbeat(now) {
                         update(
                             hb_time,
                             TimedEvent::SendUserWriterHeartbeat {
@@ -609,7 +607,6 @@ impl DcpsDomainParticipant {
                     {
                         if let DurationKind::Finite(lifespan) = data_writer.qos.lifespan.duration {
                             data_writer
-                                .transport_writer
                                 .changes_mut()
                                 .retain(|cc| Time::from(cc.source_timestamp) + lifespan > now);
                         }
@@ -670,8 +667,11 @@ impl DcpsDomainParticipant {
                     .stateful_data_writer_list_mut()
                 {
                     if dw.instance_handle == writer_handle {
-                        dw.transport_writer
-                            .write_message(transport_participant, now);
+                        super::communication_methods::write_stateful_writer_messages(
+                            dw,
+                            now,
+                            transport_participant,
+                        );
                         break;
                     }
                 }
@@ -691,8 +691,11 @@ impl DcpsDomainParticipant {
                         .iter_mut()
                         .find(|w| w.instance_handle == writer_handle)
                     {
-                        dw.transport_writer
-                            .write_message(transport_participant, now);
+                        super::communication_methods::write_stateful_writer_messages(
+                            dw,
+                            now,
+                            transport_participant,
+                        );
                     }
                 }
             }

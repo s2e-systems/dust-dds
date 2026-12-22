@@ -293,7 +293,10 @@ impl DcpsDomainParticipant {
                     None,
                 )
                 .ok();
-                w.transport_writer.write_message(transport_participant);
+                super::communication_methods::write_stateless_writer_messages(
+                    w,
+                    transport_participant,
+                );
             }
         }
     }

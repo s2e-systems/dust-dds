@@ -211,11 +211,13 @@ impl DcpsDomainParticipant {
                 )
                 .ok();
             }
-            self.domain_participant
-                .builtin_publisher
-                .dcps_participant_writer
-                .transport_writer
-                .write_message(transport_participant);
+            super::communication_methods::write_stateless_writer_messages(
+                &mut self
+                    .domain_participant
+                    .builtin_publisher
+                    .dcps_participant_writer,
+                transport_participant,
+            );
 
             if let (Some(security_data), Some(secure_writer)) = (
                 &self.security_info,
@@ -243,9 +245,11 @@ impl DcpsDomainParticipant {
                         None,
                     )
                     .ok();
-                secure_writer
-                    .transport_writer
-                    .write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    secure_writer,
+                    now,
+                    transport_participant,
+                );
             }
         }
     }
@@ -279,11 +283,13 @@ impl DcpsDomainParticipant {
                 None,
             )
             .ok();
-            self.domain_participant
-                .builtin_publisher
-                .dcps_participant_writer
-                .transport_writer
-                .write_message(transport_participant);
+            super::communication_methods::write_stateless_writer_messages(
+                &mut self
+                    .domain_participant
+                    .builtin_publisher
+                    .dcps_participant_writer,
+                transport_participant,
+            );
 
             if let Some(secure_writer) = &mut self
                 .domain_participant
@@ -293,9 +299,11 @@ impl DcpsDomainParticipant {
                 secure_writer
                     .unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                     .ok();
-                secure_writer
-                    .transport_writer
-                    .write_message(transport_participant, timestamp);
+                super::communication_methods::write_stateful_writer_messages(
+                    secure_writer,
+                    timestamp,
+                    transport_participant,
+                );
             }
         }
     }
@@ -673,8 +681,11 @@ impl DcpsDomainParticipant {
                     None,
                 )
                 .ok();
-                dw.transport_writer
-                    .write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    dw,
+                    now,
+                    transport_participant,
+                );
                 return;
             }
         }
@@ -701,11 +712,14 @@ impl DcpsDomainParticipant {
             )
             .ok();
         }
-        self.domain_participant
-            .builtin_publisher
-            .dcps_publications_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        super::communication_methods::write_stateful_writer_messages(
+            &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_publications_writer,
+            now,
+            transport_participant,
+        );
     }
 
     #[tracing::instrument(skip(self, data_writer, transport_participant))]
@@ -734,8 +748,11 @@ impl DcpsDomainParticipant {
             {
                 dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                     .ok();
-                dw.transport_writer
-                    .write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    dw,
+                    now,
+                    transport_participant,
+                );
                 return;
             }
         }
@@ -748,11 +765,14 @@ impl DcpsDomainParticipant {
             dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                 .ok();
         }
-        self.domain_participant
-            .builtin_publisher
-            .dcps_publications_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        super::communication_methods::write_stateful_writer_messages(
+            &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_publications_writer,
+            now,
+            transport_participant,
+        );
     }
 
     #[tracing::instrument(skip(self, transport_participant))]
@@ -886,8 +906,11 @@ impl DcpsDomainParticipant {
                     None,
                 )
                 .ok();
-                dw.transport_writer
-                    .write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    dw,
+                    now,
+                    transport_participant,
+                );
                 return;
             }
         }
@@ -914,11 +937,14 @@ impl DcpsDomainParticipant {
             )
             .ok();
         }
-        self.domain_participant
-            .builtin_publisher
-            .dcps_subscriptions_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        super::communication_methods::write_stateful_writer_messages(
+            &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_subscriptions_writer,
+            now,
+            transport_participant,
+        );
     }
 
     #[tracing::instrument(skip(self, data_reader, transport_participant))]
@@ -947,8 +973,11 @@ impl DcpsDomainParticipant {
             {
                 dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                     .ok();
-                dw.transport_writer
-                    .write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    dw,
+                    now,
+                    transport_participant,
+                );
                 return;
             }
         }
@@ -961,11 +990,14 @@ impl DcpsDomainParticipant {
             dw.unregister_w_timestamp(instance_handle, serialized_key, timestamp, None, None)
                 .ok();
         }
-        self.domain_participant
-            .builtin_publisher
-            .dcps_subscriptions_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        super::communication_methods::write_stateful_writer_messages(
+            &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_subscriptions_writer,
+            now,
+            transport_participant,
+        );
     }
 
     #[tracing::instrument(skip(self, transport_participant))]
@@ -1025,11 +1057,11 @@ impl DcpsDomainParticipant {
             )
             .ok();
         }
-        self.domain_participant
-            .builtin_publisher
-            .dcps_topics_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        super::communication_methods::write_stateful_writer_messages(
+            &mut self.domain_participant.builtin_publisher.dcps_topics_writer,
+            now,
+            transport_participant,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1565,9 +1597,7 @@ impl DcpsDomainParticipant {
                                         multicast_locator_list,
                                         expects_inline_qos: false,
                                     };
-                                    data_writer
-                                        .transport_writer
-                                        .add_matched_reader(reader_proxy);
+                                    data_writer.add_matched_reader(reader_proxy);
                                     if discovered_reader_data
                                         .reader_proxy
                                         .remote_reader_guid
@@ -2357,9 +2387,7 @@ impl DcpsDomainParticipant {
                                         reliability_kind,
                                         durability_kind,
                                     };
-                                    data_reader
-                                        .transport_reader
-                                        .add_matched_writer(&writer_proxy);
+                                    data_reader.add_matched_writer(&writer_proxy);
                                     if discovered_writer_data
                                         .writer_proxy
                                         .remote_writer_guid
@@ -2661,9 +2689,11 @@ impl DcpsDomainParticipant {
                             None,
                         )
                         .ok();
-                    type_lookup_reply_writer
-                        .transport_writer
-                        .write_message(transport_participant, now);
+                    super::communication_methods::write_stateful_writer_messages(
+                        type_lookup_reply_writer,
+                        now,
+                        transport_participant,
+                    );
                 }
             }
             TypeLookupCall::TypeLookupGetDependenciesHash {
@@ -2719,9 +2749,11 @@ impl DcpsDomainParticipant {
                                 None,
                             )
                             .ok();
-                        type_lookup_reply_writer
-                            .transport_writer
-                            .write_message(transport_participant, now);
+                        super::communication_methods::write_stateful_writer_messages(
+                            type_lookup_reply_writer,
+                            now,
+                            transport_participant,
+                        );
                     }
                 }
             }
@@ -3170,9 +3202,11 @@ impl DcpsDomainParticipant {
                                         None,
                                     )
                                     .ok();
-                                type_request_writer
-                                    .transport_writer
-                                    .write_message(transport_participant, now);
+                                super::communication_methods::write_stateful_writer_messages(
+                                    type_request_writer,
+                                    now,
+                                    transport_participant,
+                                );
                                 self.domain_participant
                                     .type_register
                                     .add_pending_dependencies_lookup(
@@ -3241,9 +3275,11 @@ impl DcpsDomainParticipant {
                                         None,
                                     )
                                     .ok();
-                                type_request_writer
-                                    .transport_writer
-                                    .write_message(transport_participant, now);
+                                super::communication_methods::write_stateful_writer_messages(
+                                    type_request_writer,
+                                    now,
+                                    transport_participant,
+                                );
                                 self.domain_participant
                                     .type_register
                                     .add_pending_types_lookup(unresolved);
@@ -3636,9 +3672,7 @@ impl DcpsDomainParticipant {
                     .map(|m| m.key.value)
                     .collect();
                 for key in removed_writer_guids {
-                    data_reader
-                        .transport_reader
-                        .delete_matched_writer(key.into());
+                    data_reader.delete_matched_writer(key.into());
                     data_reader.remove_matched_publication(&InstanceHandle::new(key), now);
                     subscriber_status_condition.add_communication_state(StatusKind::DataOnReaders);
                 }
@@ -3810,7 +3844,7 @@ impl DcpsDomainParticipant {
                     .domain_participant
                     .builtin_publisher
                     .participant_message_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -3861,7 +3895,7 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_subscriber
                 .participant_message_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -3872,7 +3906,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .participant_message_reader;
         let guid = Guid::new(prefix, ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     #[tracing::instrument(skip(self))]
@@ -3911,7 +3945,7 @@ impl DcpsDomainParticipant {
                     .domain_participant
                     .builtin_publisher
                     .dcps_publications_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -3962,7 +3996,7 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_subscriber
                 .dcps_publication_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -3973,7 +4007,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .dcps_publication_reader;
         let guid = Guid::new(prefix, ENTITYID_SEDP_BUILTIN_PUBLICATIONS_ANNOUNCER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     #[tracing::instrument(skip(self))]
@@ -4012,7 +4046,7 @@ impl DcpsDomainParticipant {
                     .domain_participant
                     .builtin_publisher
                     .dcps_subscriptions_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -4063,7 +4097,7 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_subscriber
                 .dcps_subscription_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -4074,7 +4108,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .dcps_subscription_reader;
         let guid = Guid::new(prefix, ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_ANNOUNCER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     #[tracing::instrument(skip(self))]
@@ -4110,7 +4144,7 @@ impl DcpsDomainParticipant {
             };
             {
                 let dw = &mut self.domain_participant.builtin_publisher.dcps_topics_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -4155,7 +4189,7 @@ impl DcpsDomainParticipant {
                     .to_vec(),
             };
             let dr = &mut self.domain_participant.builtin_subscriber.dcps_topic_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -4163,7 +4197,7 @@ impl DcpsDomainParticipant {
     fn remove_matched_topics_announcer(&mut self, prefix: GuidPrefix) {
         let dr = &mut self.domain_participant.builtin_subscriber.dcps_topic_reader;
         let guid = Guid::new(prefix, ENTITYID_SEDP_BUILTIN_TOPICS_ANNOUNCER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     #[tracing::instrument(skip(self))]
@@ -4202,7 +4236,7 @@ impl DcpsDomainParticipant {
                     .domain_participant
                     .builtin_publisher
                     .type_lookup_request_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -4253,7 +4287,7 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_subscriber
                 .type_lookup_request_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -4264,7 +4298,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .type_lookup_request_reader;
         let guid = Guid::new(prefix, ENTITYID_TL_SVC_REQ_WRITER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     #[tracing::instrument(skip(self))]
@@ -4303,7 +4337,7 @@ impl DcpsDomainParticipant {
                     .domain_participant
                     .builtin_publisher
                     .type_lookup_reply_writer;
-                dw.transport_writer.add_matched_reader(reader_proxy);
+                dw.add_matched_reader(reader_proxy);
             }
         }
     }
@@ -4354,7 +4388,7 @@ impl DcpsDomainParticipant {
                 .domain_participant
                 .builtin_subscriber
                 .type_lookup_reply_reader;
-            dr.transport_reader.add_matched_writer(&writer_proxy);
+            dr.add_matched_writer(&writer_proxy);
         }
     }
 
@@ -4365,7 +4399,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .type_lookup_reply_reader;
         let guid = Guid::new(prefix, ENTITYID_TL_SVC_REPLY_WRITER);
-        dr.transport_reader.delete_matched_writer(guid);
+        dr.delete_matched_writer(guid);
     }
 
     pub(crate) fn match_regular_builtin_endpoints(
@@ -4452,16 +4486,15 @@ impl DcpsDomainParticipant {
                             remote_reader_entity_id: EntityId,
                             durability_kind: DurabilityKind| {
             if let (Some(dw), true) = (writer_opt, has_remote_reader) {
-                dw.transport_writer
-                    .add_matched_reader(rtps::types::ReaderProxy {
-                        remote_reader_guid: Guid::new(guid_prefix, remote_reader_entity_id),
-                        remote_group_entity_id: ENTITYID_UNKNOWN,
-                        reliability_kind: ReliabilityKind::Reliable,
-                        durability_kind,
-                        unicast_locator_list: unicast_locators.clone(),
-                        multicast_locator_list: multicast_locators.clone(),
-                        expects_inline_qos: false,
-                    });
+                dw.add_matched_reader(rtps::types::ReaderProxy {
+                    remote_reader_guid: Guid::new(guid_prefix, remote_reader_entity_id),
+                    remote_group_entity_id: ENTITYID_UNKNOWN,
+                    reliability_kind: ReliabilityKind::Reliable,
+                    durability_kind,
+                    unicast_locator_list: unicast_locators.clone(),
+                    multicast_locator_list: multicast_locators.clone(),
+                    expects_inline_qos: false,
+                });
             }
         };
 
@@ -4470,15 +4503,14 @@ impl DcpsDomainParticipant {
                             remote_writer_entity_id: EntityId,
                             durability_kind: DurabilityKind| {
             if let (Some(dr), true) = (reader_opt, has_remote_writer) {
-                dr.transport_reader
-                    .add_matched_writer(&rtps::types::WriterProxy {
-                        remote_writer_guid: Guid::new(guid_prefix, remote_writer_entity_id),
-                        remote_group_entity_id: ENTITYID_UNKNOWN,
-                        reliability_kind: ReliabilityKind::Reliable,
-                        durability_kind,
-                        unicast_locator_list: unicast_locators.clone(),
-                        multicast_locator_list: multicast_locators.clone(),
-                    });
+                dr.add_matched_writer(&rtps::types::WriterProxy {
+                    remote_writer_guid: Guid::new(guid_prefix, remote_writer_entity_id),
+                    remote_group_entity_id: ENTITYID_UNKNOWN,
+                    reliability_kind: ReliabilityKind::Reliable,
+                    durability_kind,
+                    unicast_locator_list: unicast_locators.clone(),
+                    multicast_locator_list: multicast_locators.clone(),
+                });
             }
         };
 
@@ -4599,8 +4631,7 @@ impl DcpsDomainParticipant {
         let remove_writer = |reader_opt: Option<&mut DataReaderEntity<RtpsStatefulReader>>,
                              entity_id: EntityId| {
             if let Some(dr) = reader_opt {
-                dr.transport_reader
-                    .delete_matched_writer(Guid::new(prefix, entity_id));
+                dr.delete_matched_writer(Guid::new(prefix, entity_id));
             }
         };
 

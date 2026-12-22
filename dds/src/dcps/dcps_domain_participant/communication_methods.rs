@@ -19,7 +19,8 @@ use crate::{
             builtin_constants::{
                 ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER, ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
             },
-            data_reader_entity::AddChangeResult,
+            data_reader_entity::{AddChangeResult, DataReaderEntity},
+            data_writer_entity::DataWriterEntity,
             participant_entity::DcpsDomainParticipant,
             reader_methods::deserialize_topic_type,
             security_methods::RemoteParticipantSecurityHandles,
@@ -44,15 +45,25 @@ use crate::{
         time::Time,
     },
     rtps::{
-        cache_change::CacheChangeRead,
+        behavior_types::Duration as RtpsDuration,
+        cache_change::{CacheChangeRead, CacheChangeWrite},
+        message_creator::write_submessages_into_transport,
         message_receiver::MessageReceiver,
-        types::{ChangeKind, SEQUENCENUMBER_UNKNOWN, TopicKind},
+        reader_proxy::RtpsReaderProxy,
+        stateful_reader::RtpsStatefulReader,
+        stateful_writer::RtpsStatefulWriter,
+        stateless_writer::RtpsStatelessWriter,
+        types::{ChangeKind, ReliabilityKind, SEQUENCENUMBER_UNKNOWN, TopicKind},
+        writer_proxy::MAX_OUT_OF_ORDER_WINDOW,
     },
     rtps_messages::{
         overall_structure::{RtpsMessageRead, RtpsSubmessageReadKind},
+        submessage_elements::{FragmentNumberSet, SequenceNumberSet},
         submessages::{
-            data::DataSubmessage, data_frag::DataFragSubmessage, gap::GapSubmessage,
-            heartbeat::HeartbeatSubmessage,
+            ack_nack::AckNackSubmessage, data::DataSubmessage, data_frag::DataFragSubmessage,
+            gap::GapSubmessage, heartbeat::HeartbeatSubmessage,
+            info_destination::InfoDestinationSubmessage, info_timestamp::InfoTimestampSubmessage,
+            nack_frag::NackFragSubmessage,
         },
     },
     security::builtin_constants::{
@@ -111,7 +122,7 @@ impl DcpsDomainParticipant {
                 };
 
                 for data_reader in data_reader_list.iter_mut() {
-                    if !data_reader.transport_reader.has_available_changes() {
+                    if !data_reader.has_available_changes() {
                         continue;
                     }
 
@@ -201,7 +212,7 @@ impl DcpsDomainParticipant {
                             }
                         });
 
-                    let changes_len = data_reader.transport_reader.available_changes().count();
+                    let changes_len = data_reader.available_changes().count();
                     let data_reader_handle = data_reader.instance_handle;
                     tracing::trace!(subscriber_handle=?subscriber_handle, data_reader_handle=?data_reader_handle, "Processing {} reader cache changes", changes_len);
 
@@ -558,10 +569,8 @@ impl DcpsDomainParticipant {
                             PresentationQosPolicyAccessScopeKind::Instance
                             | PresentationQosPolicyAccessScopeKind::Topic => {
                                 let mut i = 0;
-                                while i < data_reader.transport_reader.changes_len() {
-                                    let Some(c) =
-                                        data_reader.transport_reader.get_available_change(i)
-                                    else {
+                                while i < data_reader.changes_len() {
+                                    let Some(c) = data_reader.get_available_change(i) else {
                                         i += 1;
                                         continue;
                                     };
@@ -571,32 +580,26 @@ impl DcpsDomainParticipant {
                                             && c.coherent_set.is_none()
                                             && c.group_coherent_set.is_some())
                                     {
-                                        data_reader.transport_reader.remove_change(i);
+                                        data_reader.remove_change(i);
                                     } else {
                                         let is_complete = match c.coherent_set {
                                             Some(sn) => {
                                                 let writer_guid = c.writer_guid;
-                                                data_reader
-                                                    .transport_reader
-                                                    .available_changes_from(i + 1)
-                                                    .any(|c| {
-                                                        c.writer_guid == writer_guid
-                                                            && c.coherent_set != Some(sn)
-                                                    })
+                                                data_reader.available_changes_from(i + 1).any(|c| {
+                                                    c.writer_guid == writer_guid
+                                                        && c.coherent_set != Some(sn)
+                                                })
                                             }
                                             None => true,
                                         };
 
                                         if is_complete {
-                                            let cache_change =
-                                                data_reader.transport_reader.remove_change(i);
+                                            let cache_change = data_reader.remove_change(i);
                                             if !process_single_cache_change(
                                                 cache_change,
                                                 data_reader,
                                             ) {
-                                                data_reader
-                                                    .transport_reader
-                                                    .clear_available_changes();
+                                                data_reader.clear_available_changes();
                                                 break;
                                             }
                                         } else {
@@ -613,17 +616,15 @@ impl DcpsDomainParticipant {
                                     64] = [None; 64];
 
                                 let mut i = 0;
-                                while i < data_reader.transport_reader.changes_len() {
-                                    let Some(c) =
-                                        data_reader.transport_reader.get_available_change(i)
-                                    else {
+                                while i < data_reader.changes_len() {
+                                    let Some(c) = data_reader.get_available_change(i) else {
                                         i += 1;
                                         continue;
                                     };
                                     if c.coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                         || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                     {
-                                        data_reader.transport_reader.remove_change(i);
+                                        data_reader.remove_change(i);
                                     } else if let Some(finished) = &finished_group_coherent_set {
                                         let mw_index = data_reader
                                             .transport_reader
@@ -697,18 +698,16 @@ impl DcpsDomainParticipant {
                                             };
 
                                         if should_deliver {
-                                            let cache_change =
-                                                data_reader.transport_reader.remove_change(i);
+                                            let cache_change = data_reader.remove_change(i);
                                             process_single_cache_change(cache_change, data_reader);
                                         } else if is_finished_writer_delimiter {
-                                            data_reader.transport_reader.remove_change(i);
+                                            data_reader.remove_change(i);
                                         } else if c.data_value.is_empty() {
                                             i += 1;
                                         } else if c.group_coherent_set.is_none()
                                             && c.coherent_set.is_none()
                                         {
-                                            let cache_change =
-                                                data_reader.transport_reader.remove_change(i);
+                                            let cache_change = data_reader.remove_change(i);
                                             process_single_cache_change(cache_change, data_reader);
                                         } else {
                                             i += 1;
@@ -718,8 +717,7 @@ impl DcpsDomainParticipant {
                                     } else if c.group_coherent_set.is_none()
                                         && c.coherent_set.is_none()
                                     {
-                                        let cache_change =
-                                            data_reader.transport_reader.remove_change(i);
+                                        let cache_change = data_reader.remove_change(i);
                                         process_single_cache_change(cache_change, data_reader);
                                     } else {
                                         i += 1;
@@ -728,9 +726,7 @@ impl DcpsDomainParticipant {
                             }
                         }
                     } else {
-                        while let Some(cache_change) =
-                            data_reader.transport_reader.pop_available_change()
-                        {
+                        while let Some(cache_change) = data_reader.pop_available_change() {
                             if cache_change.coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                 || cache_change.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
                                 || (cache_change.data_value.is_empty()
@@ -740,7 +736,7 @@ impl DcpsDomainParticipant {
                                 continue;
                             }
                             if !process_single_cache_change(cache_change, data_reader) {
-                                data_reader.transport_reader.clear_available_changes();
+                                data_reader.clear_available_changes();
                                 break;
                             }
                         }
@@ -779,7 +775,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .dcps_participant_reader
-            .transport_reader
             .changes;
         if changes.len() > 1 {
             changes.reverse();
@@ -788,7 +783,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .dcps_participant_reader
-            .transport_reader
             .changes
             .pop()
         {
@@ -864,7 +858,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .dcps_participant_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if cache_change.kind == ChangeKind::Alive && cache_change.data_value.as_ref().len() >= 4
             {
@@ -947,7 +941,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .dcps_topic_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(matched_participant) = self
@@ -1010,7 +1003,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .dcps_publication_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(instance_handle) = self.process_sedp_writer_change(
@@ -1051,7 +1043,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .dcps_publications_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(instance_handle) = self.process_sedp_writer_change(
                 &cache_change,
@@ -1104,7 +1096,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .dcps_subscription_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(instance_handle) = self.process_sedp_reader_change(
@@ -1145,7 +1136,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .dcps_subscriptions_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(instance_handle) = self.process_sedp_reader_change(
                 &cache_change,
@@ -1198,7 +1189,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .type_lookup_request_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(type_lookup_request) = deserialize_top_level_type(
@@ -1221,7 +1211,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .type_lookup_request_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(type_lookup_request) = deserialize_top_level_type(
                 TypeLookupRequest::TYPE,
@@ -1245,7 +1235,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .type_lookup_reply_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(type_lookup_reply) =
@@ -1263,7 +1252,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .type_lookup_reply_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(type_lookup_reply) =
                 deserialize_top_level_type(TypeLookupReply::TYPE, cache_change.data_value.as_ref())
@@ -1301,7 +1290,6 @@ impl DcpsDomainParticipant {
             .domain_participant
             .builtin_subscriber
             .participant_message_reader
-            .transport_reader
             .pop_available_change()
         {
             if let Some(instance_handle) =
@@ -1326,7 +1314,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .participant_message_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(instance_handle) =
                 self.process_participant_message_change(&cache_change, reception_timestamp)
@@ -1355,7 +1343,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .participant_stateless_message_reader
         {
-            let changes = &mut dr.transport_reader.changes;
+            let changes = &mut dr.changes;
             if changes.len() > 1 {
                 changes.reverse();
             }
@@ -1365,7 +1353,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .participant_stateless_message_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.changes.pop())
+            .and_then(|r| r.changes.pop())
         {
             if let Some(matched_participant) = self
                 .domain_participant
@@ -1416,7 +1404,7 @@ impl DcpsDomainParticipant {
             .builtin_subscriber
             .participant_volatile_message_secure_reader
             .as_mut()
-            .and_then(|r| r.transport_reader.pop_available_change())
+            .and_then(|r| r.pop_available_change())
         {
             if let Some(matched_participant) = self
                 .domain_participant
@@ -1877,7 +1865,6 @@ impl DcpsDomainParticipant {
             self.domain_participant
                 .builtin_subscriber
                 .dcps_participant_reader
-                .transport_reader
                 .on_data_submessage(
                     data_submessage,
                     message_receiver.source_guid_prefix(),
@@ -1894,7 +1881,7 @@ impl DcpsDomainParticipant {
                     && data_submessage.writer_id()
                         == ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_WRITER)
             {
-                stateless_reader.transport_reader.on_data_submessage(
+                stateless_reader.on_data_submessage(
                     data_submessage,
                     message_receiver.source_guid_prefix(),
                     message_receiver.source_timestamp(),
@@ -1912,7 +1899,7 @@ impl DcpsDomainParticipant {
                     .stateful_data_reader_list_mut(),
             )
         {
-            dr.transport_reader.on_data_submessage(
+            dr.on_data_submessage(
                 data_submessage,
                 message_receiver.source_guid_prefix(),
                 message_receiver.source_timestamp(),
@@ -2029,7 +2016,7 @@ impl DcpsDomainParticipant {
                     .stateful_data_reader_list_mut(),
             )
         {
-            dr.transport_reader.on_data_frag_submessage(
+            dr.on_data_frag_submessage(
                 data_frag_submessage,
                 message_receiver.source_guid_prefix(),
                 message_receiver.source_timestamp(),
@@ -2042,19 +2029,19 @@ impl DcpsDomainParticipant {
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
     ) {
-        self.domain_participant
-            .builtin_publisher
-            .dcps_participant_writer
-            .transport_writer
-            .write_message(transport_participant);
+        write_stateless_writer_messages(
+            &mut self
+                .domain_participant
+                .builtin_publisher
+                .dcps_participant_writer,
+            transport_participant,
+        );
         if let Some(stateless_writer) = &mut self
             .domain_participant
             .builtin_publisher
             .participant_stateless_message_writer
         {
-            stateless_writer
-                .transport_writer
-                .write_message(transport_participant);
+            write_stateless_writer_messages(stateless_writer, transport_participant);
         }
         for dr in self
             .domain_participant
@@ -2067,15 +2054,14 @@ impl DcpsDomainParticipant {
                     .stateful_data_reader_list_mut(),
             )
         {
-            dr.transport_reader.write_message(transport_participant);
+            write_stateful_reader_messages(dr, transport_participant);
         }
         for dw in self
             .domain_participant
             .builtin_publisher
             .stateful_data_writer_list_mut()
         {
-            dw.transport_writer
-                .write_message(transport_participant, now);
+            write_stateful_writer_messages(dw, now, transport_participant);
         }
         for dw in self
             .domain_participant
@@ -2083,10 +2069,590 @@ impl DcpsDomainParticipant {
             .iter_mut()
             .flat_map(|p| p.data_writer_list.iter_mut())
         {
-            dw.transport_writer
-                .write_message(transport_participant, now);
+            write_stateful_writer_messages(dw, now, transport_participant);
         }
         self.process_pending_write_samples(now, transport_participant);
+    }
+}
+
+pub(crate) fn write_stateless_writer_messages(
+    writer: &mut DataWriterEntity<RtpsStatelessWriter>,
+    transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+) {
+    use crate::transport::interface::Write as _;
+
+    if writer.changes.is_empty() {
+        return;
+    }
+
+    let writer_guid = writer.transport_writer.guid();
+    let guid_prefix = writer_guid.prefix();
+    let writer_id = writer_guid.entity_id();
+    let changes = &writer.changes;
+
+    for reader_locator in writer.transport_writer.reader_locator_list() {
+        while let Some(unsent_change_seq_num) = reader_locator.next_unsent_change(changes.iter()) {
+            let locators = [reader_locator.locator()];
+            let mut transport_writer = transport_participant.writer(&locators);
+
+            if let Some(cache_change) = changes
+                .iter()
+                .find(|cc| cc.sequence_number == unsent_change_seq_num)
+            {
+                let info_ts_submessage =
+                    InfoTimestampSubmessage::new(false, cache_change.source_timestamp.into());
+                let data_submessage = cache_change.as_data_submessage(ENTITYID_UNKNOWN, writer_id);
+
+                write_submessages_into_transport(
+                    &[&info_ts_submessage, &data_submessage],
+                    guid_prefix,
+                    &mut transport_writer,
+                );
+                transport_writer.flush();
+            } else {
+                let gap_submessage = GapSubmessage::new(
+                    ENTITYID_UNKNOWN,
+                    writer_id,
+                    unsent_change_seq_num,
+                    SequenceNumberSet::new(unsent_change_seq_num + 1, []),
+                );
+                write_submessages_into_transport(
+                    &[&gap_submessage],
+                    guid_prefix,
+                    &mut transport_writer,
+                );
+                transport_writer.flush();
+            }
+            reader_locator.set_highest_sent_change_sn(unsent_change_seq_num);
+        }
+    }
+}
+
+pub(crate) fn write_stateful_writer_messages(
+    writer: &mut DataWriterEntity<RtpsStatefulWriter>,
+    now: Time,
+    transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+) {
+    if writer.changes.is_empty() {
+        return;
+    }
+
+    let writer_guid = writer.transport_writer.guid();
+    let guid_prefix = writer_guid.prefix();
+    let writer_id = writer_guid.entity_id();
+    let data_max_size_serialized = writer.transport_writer.data_max_size_serialized();
+    let heartbeat_period = writer.transport_writer.heartbeat_period();
+    let changes = &writer.changes;
+
+    for reader_proxy in writer.transport_writer.matched_readers_mut() {
+        match reader_proxy.reliability() {
+            ReliabilityKind::BestEffort => write_reader_proxy_best_effort(
+                reader_proxy,
+                writer_id,
+                changes,
+                data_max_size_serialized,
+                transport_participant,
+                guid_prefix,
+            ),
+            ReliabilityKind::Reliable => write_reader_proxy_reliable(
+                reader_proxy,
+                writer_id,
+                changes,
+                data_max_size_serialized,
+                heartbeat_period,
+                transport_participant,
+                now,
+                guid_prefix,
+            ),
+        }
+    }
+}
+
+fn write_reader_proxy_best_effort(
+    reader_proxy: &mut RtpsReaderProxy,
+    writer_id: crate::transport::types::EntityId,
+    changes: &[CacheChangeWrite],
+    data_max_size_serialized: usize,
+    transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+    guid_prefix: crate::transport::types::GuidPrefix,
+) {
+    use crate::transport::interface::Write as _;
+
+    while let Some(next_unsent_change_seq_num) = reader_proxy.next_unsent_change(changes) {
+        if let Some(cache_change) = changes.iter().find(|cc| {
+            cc.sequence_number == next_unsent_change_seq_num
+                && next_unsent_change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
+        }) {
+            let number_of_fragments = cache_change
+                .data_value
+                .len()
+                .div_ceil(data_max_size_serialized);
+
+            let info_dst =
+                InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+            let info_timestamp =
+                InfoTimestampSubmessage::new(false, cache_change.source_timestamp.into());
+
+            if number_of_fragments > 1 {
+                for fragment_number in 0..number_of_fragments {
+                    let reader_id = reader_proxy.remote_reader_guid().entity_id();
+                    let data_frag = cache_change.as_data_frag_submessage(
+                        reader_id,
+                        writer_id,
+                        data_max_size_serialized,
+                        fragment_number,
+                    );
+                    let mut writer =
+                        transport_participant.writer(reader_proxy.unicast_locator_list());
+                    write_submessages_into_transport(
+                        &[&info_dst, &info_timestamp, &data_frag],
+                        guid_prefix,
+                        &mut writer,
+                    );
+                    writer.flush();
+                }
+            } else {
+                let data_submessage = cache_change
+                    .as_data_submessage(reader_proxy.remote_reader_guid().entity_id(), writer_id);
+                let mut writer = transport_participant.writer(reader_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[&info_dst, &info_timestamp, &data_submessage],
+                    guid_prefix,
+                    &mut writer,
+                );
+                writer.flush();
+            }
+        }
+
+        reader_proxy.set_highest_sent_seq_num(next_unsent_change_seq_num);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_reader_proxy_reliable(
+    reader_proxy: &mut RtpsReaderProxy,
+    writer_id: crate::transport::types::EntityId,
+    changes: &[CacheChangeWrite],
+    data_max_size_serialized: usize,
+    heartbeat_period: RtpsDuration,
+    transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+    now: Time,
+    guid_prefix: crate::transport::types::GuidPrefix,
+) {
+    use crate::transport::interface::Write as _;
+
+    let seq_num_min = changes.first().map(|cc| cc.sequence_number);
+    let seq_num_max = changes.last().map(|cc| cc.sequence_number);
+
+    // Top part of the state machine - Figure 8.19 RTPS standard
+    if reader_proxy.unsent_changes(changes) {
+        while let Some(next_unsent_change_seq_num) = reader_proxy.next_unsent_change(changes) {
+            if next_unsent_change_seq_num > reader_proxy.highest_sent_seq_num() + 1 {
+                let gap_start_sequence_number = reader_proxy.highest_sent_seq_num() + 1;
+                let gap_end_sequence_number = next_unsent_change_seq_num - 1;
+                let gap_submessage = GapSubmessage::new(
+                    reader_proxy.remote_reader_guid().entity_id(),
+                    writer_id,
+                    gap_start_sequence_number,
+                    SequenceNumberSet::new(gap_end_sequence_number + 1, []),
+                );
+                let info_dst =
+                    InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                {
+                    let mut writer =
+                        transport_participant.writer(reader_proxy.unicast_locator_list());
+                    write_submessages_into_transport(
+                        &[&info_dst, &gap_submessage],
+                        guid_prefix,
+                        &mut writer,
+                    );
+                    writer.flush();
+                }
+                reader_proxy.set_highest_sent_seq_num(gap_end_sequence_number);
+            }
+
+            if let Some(cache_change) = changes.iter().find(|cc| {
+                cc.sequence_number == next_unsent_change_seq_num
+                    && next_unsent_change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
+            }) {
+                let number_of_fragments = cache_change
+                    .data_value
+                    .len()
+                    .div_ceil(data_max_size_serialized);
+
+                if number_of_fragments > 1 && cache_change.inline_qos.kind == ChangeKind::Alive {
+                    for fragment_number in 0..number_of_fragments {
+                        let reader_id = reader_proxy.remote_reader_guid().entity_id();
+                        let data_frag = cache_change.as_data_frag_submessage(
+                            reader_id,
+                            writer_id,
+                            data_max_size_serialized,
+                            fragment_number,
+                        );
+                        let info_dst = InfoDestinationSubmessage::new(
+                            reader_proxy.remote_reader_guid().prefix(),
+                        );
+                        let info_timestamp = InfoTimestampSubmessage::new(
+                            false,
+                            cache_change.source_timestamp.into(),
+                        );
+                        let heartbeat =
+                            if fragment_number == number_of_fragments - 1 {
+                                let first_sn = seq_num_min
+                                    .unwrap_or(1)
+                                    .max(reader_proxy.first_relevant_sample_seq_num());
+                                let last_sn = seq_num_max.unwrap_or(0).max(first_sn - 1);
+                                Some(reader_proxy.heartbeat_machine().generate_new_heartbeat(
+                                    writer_id, first_sn, last_sn, now, false,
+                                ))
+                            } else {
+                                None
+                            };
+                        let mut writer =
+                            transport_participant.writer(reader_proxy.unicast_locator_list());
+                        if let Some(heartbeat) = &heartbeat {
+                            write_submessages_into_transport(
+                                &[&info_dst, &info_timestamp, &data_frag, heartbeat],
+                                guid_prefix,
+                                &mut writer,
+                            );
+                        } else {
+                            write_submessages_into_transport(
+                                &[&info_dst, &info_timestamp, &data_frag],
+                                guid_prefix,
+                                &mut writer,
+                            );
+                        }
+                        writer.flush();
+                    }
+                } else {
+                    let info_dst =
+                        InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                    let info_timestamp =
+                        InfoTimestampSubmessage::new(false, cache_change.source_timestamp.into());
+                    let data_submessage = cache_change.as_data_submessage(
+                        reader_proxy.remote_reader_guid().entity_id(),
+                        writer_id,
+                    );
+                    let first_sn = seq_num_min
+                        .unwrap_or(1)
+                        .max(reader_proxy.first_relevant_sample_seq_num());
+                    let last_sn = seq_num_max.unwrap_or(0).max(first_sn - 1);
+                    let heartbeat = reader_proxy
+                        .heartbeat_machine()
+                        .generate_new_heartbeat(writer_id, first_sn, last_sn, now, false);
+
+                    let mut writer =
+                        transport_participant.writer(reader_proxy.unicast_locator_list());
+                    write_submessages_into_transport(
+                        &[&info_dst, &info_timestamp, &data_submessage, &heartbeat],
+                        guid_prefix,
+                        &mut writer,
+                    );
+                    writer.flush();
+                }
+            } else {
+                let info_dst =
+                    InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                let gap_submessage = GapSubmessage::new(
+                    ENTITYID_UNKNOWN,
+                    writer_id,
+                    next_unsent_change_seq_num,
+                    SequenceNumberSet::new(next_unsent_change_seq_num + 1, []),
+                );
+                let mut writer = transport_participant.writer(reader_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[&info_dst, &gap_submessage],
+                    guid_prefix,
+                    &mut writer,
+                );
+                writer.flush();
+            }
+
+            reader_proxy.set_highest_sent_seq_num(next_unsent_change_seq_num);
+        }
+    } else if !reader_proxy.unacked_changes(seq_num_max) {
+        // Idle
+    } else if reader_proxy
+        .heartbeat_machine()
+        .is_time_for_heartbeat(now, heartbeat_period.into())
+    {
+        let first_sn = seq_num_min
+            .unwrap_or(1)
+            .max(reader_proxy.first_relevant_sample_seq_num());
+        let last_sn = seq_num_max.unwrap_or(0).max(first_sn - 1);
+        let heartbeat_submessage = reader_proxy
+            .heartbeat_machine()
+            .generate_new_heartbeat(writer_id, first_sn, last_sn, now, false);
+        let info_dst = InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+
+        let mut writer = transport_participant.writer(reader_proxy.unicast_locator_list());
+        write_submessages_into_transport(
+            &[&info_dst, &heartbeat_submessage],
+            guid_prefix,
+            &mut writer,
+        );
+        writer.flush();
+    }
+
+    // Middle-part of the state-machine - Figure 8.19 RTPS standard
+    if !reader_proxy.requested_changes().is_empty() {
+        while let Some(next_requested_change_seq_num) = reader_proxy.next_requested_change() {
+            if let Some(cache_change) = changes.iter().find(|cc| {
+                cc.sequence_number == next_requested_change_seq_num
+                    && next_requested_change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
+            }) {
+                let number_of_fragments = cache_change
+                    .data_value
+                    .len()
+                    .div_ceil(data_max_size_serialized);
+
+                if number_of_fragments > 1 && cache_change.inline_qos.kind == ChangeKind::Alive {
+                    for fragment_number in 0..number_of_fragments {
+                        let reader_id = reader_proxy.remote_reader_guid().entity_id();
+                        let data_frag = cache_change.as_data_frag_submessage(
+                            reader_id,
+                            writer_id,
+                            data_max_size_serialized,
+                            fragment_number,
+                        );
+                        let info_dst = InfoDestinationSubmessage::new(
+                            reader_proxy.remote_reader_guid().prefix(),
+                        );
+                        let info_timestamp = InfoTimestampSubmessage::new(
+                            false,
+                            cache_change.source_timestamp.into(),
+                        );
+                        let heartbeat =
+                            if fragment_number == number_of_fragments - 1 {
+                                let first_sn = seq_num_min
+                                    .unwrap_or(1)
+                                    .max(reader_proxy.first_relevant_sample_seq_num());
+                                let last_sn = seq_num_max.unwrap_or(0).max(first_sn - 1);
+                                Some(reader_proxy.heartbeat_machine().generate_new_heartbeat(
+                                    writer_id, first_sn, last_sn, now, false,
+                                ))
+                            } else {
+                                None
+                            };
+                        let mut writer =
+                            transport_participant.writer(reader_proxy.unicast_locator_list());
+                        if let Some(heartbeat) = &heartbeat {
+                            write_submessages_into_transport(
+                                &[&info_dst, &info_timestamp, &data_frag, heartbeat],
+                                guid_prefix,
+                                &mut writer,
+                            );
+                        } else {
+                            write_submessages_into_transport(
+                                &[&info_dst, &info_timestamp, &data_frag],
+                                guid_prefix,
+                                &mut writer,
+                            );
+                        }
+                        writer.flush();
+                    }
+                } else {
+                    let info_dst =
+                        InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                    let info_timestamp =
+                        InfoTimestampSubmessage::new(false, cache_change.source_timestamp.into());
+                    let data_submessage = cache_change.as_data_submessage(
+                        reader_proxy.remote_reader_guid().entity_id(),
+                        writer_id,
+                    );
+                    let first_sn = seq_num_min
+                        .unwrap_or(1)
+                        .max(reader_proxy.first_relevant_sample_seq_num());
+                    let last_sn = seq_num_max.unwrap_or(0).max(first_sn - 1);
+                    let heartbeat = reader_proxy
+                        .heartbeat_machine()
+                        .generate_new_heartbeat(writer_id, first_sn, last_sn, now, false);
+
+                    let mut writer =
+                        transport_participant.writer(reader_proxy.unicast_locator_list());
+                    write_submessages_into_transport(
+                        &[&info_dst, &info_timestamp, &data_submessage, &heartbeat],
+                        guid_prefix,
+                        &mut writer,
+                    );
+                    writer.flush();
+                }
+            } else {
+                let info_dst =
+                    InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                let gap_submessage = GapSubmessage::new(
+                    ENTITYID_UNKNOWN,
+                    writer_id,
+                    next_requested_change_seq_num,
+                    SequenceNumberSet::new(next_requested_change_seq_num + 1, []),
+                );
+                let mut writer = transport_participant.writer(reader_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[&info_dst, &gap_submessage],
+                    guid_prefix,
+                    &mut writer,
+                );
+                writer.flush();
+            }
+        }
+    }
+
+    if !reader_proxy.requested_fragments().is_empty() {
+        while let Some((change_seq_num, request_fragment_number)) =
+            reader_proxy.next_requested_fragment()
+        {
+            if let Some(cache_change) = changes.iter().find(|cc| {
+                cc.sequence_number == change_seq_num
+                    && change_seq_num >= reader_proxy.first_relevant_sample_seq_num()
+            }) {
+                let number_of_fragments = cache_change
+                    .data_value
+                    .len()
+                    .div_ceil(data_max_size_serialized);
+                let request_fragment_number = request_fragment_number as usize;
+                if (1..=number_of_fragments).contains(&request_fragment_number)
+                    && cache_change.inline_qos.kind == ChangeKind::Alive
+                {
+                    let reader_id = reader_proxy.remote_reader_guid().entity_id();
+                    let data_frag = cache_change.as_data_frag_submessage(
+                        reader_id,
+                        writer_id,
+                        data_max_size_serialized,
+                        request_fragment_number - 1,
+                    );
+                    let info_dst =
+                        InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                    let info_timestamp =
+                        InfoTimestampSubmessage::new(false, cache_change.source_timestamp.into());
+
+                    let mut writer =
+                        transport_participant.writer(reader_proxy.unicast_locator_list());
+                    write_submessages_into_transport(
+                        &[&info_dst, &info_timestamp, &data_frag],
+                        guid_prefix,
+                        &mut writer,
+                    );
+                    writer.flush();
+                }
+            } else {
+                let info_dst =
+                    InfoDestinationSubmessage::new(reader_proxy.remote_reader_guid().prefix());
+                let gap_submessage = GapSubmessage::new(
+                    ENTITYID_UNKNOWN,
+                    writer_id,
+                    change_seq_num,
+                    SequenceNumberSet::new(change_seq_num + 1, []),
+                );
+                let mut writer = transport_participant.writer(reader_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[&info_dst, &gap_submessage],
+                    guid_prefix,
+                    &mut writer,
+                );
+                writer.flush();
+            }
+        }
+    }
+}
+
+pub(crate) fn write_stateful_reader_messages(
+    reader: &mut DataReaderEntity<RtpsStatefulReader>,
+    transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+) {
+    use crate::transport::interface::Write as _;
+
+    let reader_guid = reader.transport_reader.guid();
+    for writer_proxy in reader.transport_reader.matched_writers_mut() {
+        if writer_proxy.must_send_acknacks() {
+            writer_proxy.set_must_send_acknacks(false);
+            writer_proxy.increment_acknack_count();
+
+            let info_dst_submessage =
+                InfoDestinationSubmessage::new(writer_proxy.remote_writer_guid().prefix());
+
+            let base = writer_proxy.available_changes_max() + 1;
+            let window_end = base.saturating_add(MAX_OUT_OF_ORDER_WINDOW);
+
+            // Report missing changes excluding those where we have received at least one fragment
+            let missing_changes = writer_proxy
+                .missing_changes()
+                .take_while(|&sn| sn < window_end)
+                .filter(|x| {
+                    !writer_proxy
+                        .frag_buffer()
+                        .iter()
+                        .any(|f| &f.writer_sn() == x)
+                });
+            let acknack_submessage = AckNackSubmessage::new(
+                true,
+                reader_guid.entity_id(),
+                writer_proxy.remote_writer_guid().entity_id(),
+                SequenceNumberSet::new(base, missing_changes),
+                writer_proxy.acknack_count(),
+            );
+
+            let missing_change_fragments_seq_num = writer_proxy
+                .missing_changes()
+                .take_while(|&sn| sn < window_end)
+                .find(|s| {
+                    writer_proxy
+                        .frag_buffer()
+                        .iter()
+                        .any(|x| &x.writer_sn() == s)
+                });
+
+            if let Some(missing_change_fragments_seq_num) = missing_change_fragments_seq_num {
+                let frag = writer_proxy
+                    .frag_buffer()
+                    .iter()
+                    .find(|x| x.writer_sn() == missing_change_fragments_seq_num)
+                    .expect("Must exist");
+                let total_fragments_expected =
+                    frag.data_size().div_ceil(frag.fragment_size() as u32);
+                let mut missing_fragments_iter = (1..=total_fragments_expected)
+                    .filter(|frag_num| {
+                        !writer_proxy.frag_buffer().iter().any(|f| {
+                            f.writer_sn() == missing_change_fragments_seq_num
+                                && &f.fragment_starting_num() == frag_num
+                        })
+                    })
+                    .peekable();
+
+                let base = *missing_fragments_iter
+                    .peek()
+                    .expect("At least a fragment must be missing");
+                let fragment_number_state = FragmentNumberSet::new(base, missing_fragments_iter);
+                writer_proxy.increment_nack_frag_count();
+                let nack_frag_submessage = NackFragSubmessage::new(
+                    reader_guid.entity_id(),
+                    writer_proxy.remote_writer_guid().entity_id(),
+                    missing_change_fragments_seq_num,
+                    fragment_number_state,
+                    writer_proxy.nack_frag_count(),
+                );
+
+                let mut writer = transport_participant.writer(writer_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[
+                        &info_dst_submessage,
+                        &acknack_submessage,
+                        &nack_frag_submessage,
+                    ],
+                    reader_guid.prefix(),
+                    &mut writer,
+                );
+                writer.flush();
+            } else {
+                let mut writer = transport_participant.writer(writer_proxy.unicast_locator_list());
+                write_submessages_into_transport(
+                    &[&info_dst_submessage, &acknack_submessage],
+                    reader_guid.prefix(),
+                    &mut writer,
+                );
+                writer.flush();
+            }
+        }
     }
 }
 
@@ -2145,7 +2711,7 @@ fn find_finished_group_coherent_set(
             }
 
             let has_group_coherent_set = data_reader_list.iter().any(|r| {
-                r.transport_reader.available_changes().any(|c| {
+                r.available_changes().any(|c| {
                     writers_of_pub(data_reader_list, pub_guid).any(|w| w == c.writer_guid)
                         && c.group_coherent_set.is_some()
                         && c.group_coherent_set != Some(SEQUENCENUMBER_UNKNOWN)
@@ -2155,7 +2721,7 @@ fn find_finished_group_coherent_set(
             if has_group_coherent_set {
                 let min_group_sn = data_reader_list
                     .iter()
-                    .flat_map(|r| r.transport_reader.available_changes())
+                    .flat_map(|r| r.available_changes())
                     .filter(|c| {
                         writers_of_pub(data_reader_list, pub_guid).any(|w| w == c.writer_guid)
                     })
@@ -2167,25 +2733,25 @@ fn find_finished_group_coherent_set(
                     continue;
                 };
 
-                let all_finished =
-                    writers_of_pub(data_reader_list, pub_guid).all(|w| {
-                        data_reader_list.iter().any(|r| {
-                            r.transport_reader.available_changes().any(|c| {
-                                c.writer_guid == w
-                                    && ((c.group_coherent_set == Some(group_sn)
-                                        && c.data_value.is_empty())
-                                        || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
-                                        || c.group_coherent_set > Some(group_sn))
-                            }) || (r.transport_reader.available_changes().any(|c| {
-                                c.writer_guid == w && c.group_coherent_set == Some(group_sn)
-                            }) && r.transport_reader.available_changes().any(|c| {
+                let all_finished = writers_of_pub(data_reader_list, pub_guid).all(|w| {
+                    data_reader_list.iter().any(|r| {
+                        r.available_changes().any(|c| {
+                            c.writer_guid == w
+                                && ((c.group_coherent_set == Some(group_sn)
+                                    && c.data_value.is_empty())
+                                    || c.group_coherent_set == Some(SEQUENCENUMBER_UNKNOWN)
+                                    || c.group_coherent_set > Some(group_sn))
+                        }) || (r
+                            .available_changes()
+                            .any(|c| c.writer_guid == w && c.group_coherent_set == Some(group_sn))
+                            && r.available_changes().any(|c| {
                                 c.writer_guid == w
                                     && (c.group_coherent_set.is_some()
                                         && c.group_coherent_set != Some(group_sn)
                                         || c.group_coherent_set.is_none())
                             }))
-                        })
-                    });
+                    })
+                });
 
                 if all_finished {
                     return Some(FinishedGroupCoherentSet {
@@ -2208,7 +2774,6 @@ fn find_finished_group_coherent_set(
                         }
                         let w = mw.remote_writer_guid();
                         let earliest_coherent_set = r
-                            .transport_reader
                             .available_changes()
                             .filter(|c| c.writer_guid == w)
                             .filter_map(|c| c.coherent_set)
@@ -2217,18 +2782,16 @@ fn find_finished_group_coherent_set(
 
                         if let Some(sn) = earliest_coherent_set {
                             // Stale empty delimiters strictly before earliest_coherent_set are discarded
-                            r.transport_reader.retain_available_changes(|c| {
+                            r.retain_available_changes(|c| {
                                 !(c.writer_guid == w
                                     && c.data_value.is_empty()
                                     && c.sequence_number < sn)
                             });
 
                             let has_first_sample = r
-                                .transport_reader
                                 .available_changes()
                                 .any(|c| c.writer_guid == w && c.sequence_number == sn);
                             let end_sn = r
-                                .transport_reader
                                 .available_changes()
                                 .filter(|c| {
                                     c.writer_guid == w
@@ -2238,7 +2801,7 @@ fn find_finished_group_coherent_set(
                                 })
                                 .map(|c| c.sequence_number)
                                 .min();
-                            let has_subsequent = r.transport_reader.available_changes().any(|c| {
+                            let has_subsequent = r.available_changes().any(|c| {
                                 c.writer_guid == w
                                     && c.sequence_number > sn
                                     && (c.coherent_set.is_some() && c.coherent_set != Some(sn)
@@ -2246,7 +2809,7 @@ fn find_finished_group_coherent_set(
                             });
 
                             if !has_first_sample && (end_sn.is_some() || has_subsequent) {
-                                r.transport_reader.retain_available_changes(|c| {
+                                r.retain_available_changes(|c| {
                                     if c.writer_guid == w {
                                         if c.coherent_set == Some(sn) {
                                             return false;
@@ -2278,7 +2841,6 @@ fn find_finished_group_coherent_set(
                     };
 
                     let earliest_coherent_set = r
-                        .transport_reader
                         .available_changes()
                         .filter(|c| c.writer_guid == w)
                         .filter_map(|c| c.coherent_set)
@@ -2290,7 +2852,6 @@ fn find_finished_group_coherent_set(
                     };
 
                     let end_sn = r
-                        .transport_reader
                         .available_changes()
                         .filter(|c| {
                             c.writer_guid == w
@@ -2302,10 +2863,9 @@ fn find_finished_group_coherent_set(
                         .min();
 
                     let has_this = r
-                        .transport_reader
                         .available_changes()
                         .any(|c| c.writer_guid == w && c.coherent_set == Some(sn));
-                    let has_other = r.transport_reader.available_changes().any(|c| {
+                    let has_other = r.available_changes().any(|c| {
                         c.writer_guid == w
                             && c.sequence_number > sn
                             && c.coherent_set.is_some()

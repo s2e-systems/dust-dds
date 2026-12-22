@@ -5,8 +5,8 @@ use crate::{
     dcps::{
         channels::oneshot::{OneshotReceiver, OneshotSender, oneshot},
         dcps_domain_participant::{
-            crypto_methods::CryptoHandles, data_writer_entity::serialize,
-            participant_entity::DcpsDomainParticipant,
+            communication_methods::write_stateful_writer_messages, crypto_methods::CryptoHandles,
+            data_writer_entity::serialize, participant_entity::DcpsDomainParticipant,
             user_defined_data_writer::PendingWriteSample,
         },
         listeners::data_writer_listener::DcpsDataWriterListener,
@@ -288,9 +288,7 @@ impl DcpsDomainParticipant {
             group_seq_num,
         );
         if res.is_ok() {
-            data_writer
-                .transport_writer
-                .write_message(transport_participant, now);
+            write_stateful_writer_messages(data_writer, now, transport_participant);
             data_writer.prune_obsolete_changes();
         }
         res
@@ -442,9 +440,7 @@ impl DcpsDomainParticipant {
             group_seq_num,
         )?;
 
-        data_writer
-            .transport_writer
-            .write_message(transport_participant, now);
+        write_stateful_writer_messages(data_writer, now, transport_participant);
         data_writer.prune_obsolete_changes();
 
         Ok(None)
@@ -522,9 +518,7 @@ impl DcpsDomainParticipant {
             group_seq_num,
         );
         if res.is_ok() {
-            data_writer
-                .transport_writer
-                .write_message(transport_participant, now);
+            write_stateful_writer_messages(data_writer, now, transport_participant);
             data_writer.prune_obsolete_changes();
         }
         res
@@ -628,9 +622,7 @@ impl DcpsDomainParticipant {
                     .iter_mut()
                     .find(|x| &x.instance_handle == data_writer_handle)
                 {
-                    data_writer
-                        .transport_writer
-                        .write_message(transport_participant, now);
+                    write_stateful_writer_messages(data_writer, now, transport_participant);
                 }
             }
         }
@@ -965,9 +957,7 @@ impl DcpsDomainParticipant {
                             pending.reply_sender.send(write_result);
                         } else {
                             pending.reply_sender.send(Ok(()));
-                            data_writer
-                                .transport_writer
-                                .write_message(transport_participant, now);
+                            write_stateful_writer_messages(data_writer, now, transport_participant);
                             data_writer.prune_obsolete_changes();
                         }
                     }

@@ -181,7 +181,7 @@ impl UserDefinedDataWriter {
         let mut seen_instances: Vec<([u8; 16], usize)> = Vec::new();
         let mut to_remove = Vec::new();
 
-        for change in self.writer.transport_writer.changes().iter().rev() {
+        for change in self.writer.changes().iter().rev() {
             let in_active_coherent_set = is_in_coherent_set
                 && (change.inline_qos.coherent_set.is_some()
                     || change.inline_qos.group_coherent_set.is_some());
@@ -249,7 +249,6 @@ impl UserDefinedDataWriter {
 
         if !to_remove.is_empty() {
             self.writer
-                .transport_writer
                 .changes_mut()
                 .retain(|c| !to_remove.contains(&c.sequence_number));
         }

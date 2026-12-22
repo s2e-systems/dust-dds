@@ -379,7 +379,11 @@ impl DcpsDomainParticipant {
                     None,
                 )
                 .ok();
-                w.transport_writer.write_message(transport_participant, now);
+                super::communication_methods::write_stateful_writer_messages(
+                    w,
+                    now,
+                    transport_participant,
+                );
             }
         }
 

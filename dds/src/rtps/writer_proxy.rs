@@ -1,21 +1,13 @@
-use super::message_creator::write_submessages_into_transport;
 use crate::{
     rtps::{
         cache_change::{CacheChangeParameters, CacheChangeRead},
         types::{ReliabilityKind, SequenceNumber},
     },
     rtps_messages::{
-        submessage_elements::{FragmentNumberSet, SequenceNumberSet},
-        submessages::{
-            ack_nack::AckNackSubmessage, data_frag::DataFragSubmessage,
-            info_destination::InfoDestinationSubmessage, nack_frag::NackFragSubmessage,
-        },
+        submessages::data_frag::DataFragSubmessage,
         types::{Count, Time},
     },
-    transport::{
-        interface::{RtpsParticipant, Write},
-        types::{EntityId, Guid, Locator},
-    },
+    transport::types::{EntityId, Guid, Locator},
 };
 use alloc::{sync::Arc, vec::Vec};
 
@@ -402,90 +394,16 @@ impl RtpsWriterProxy {
         self.acknack_count = self.acknack_count.wrapping_add(1);
     }
 
+    pub fn nack_frag_count(&self) -> Count {
+        self.nack_frag_count
+    }
+
     pub fn increment_nack_frag_count(&mut self) {
         self.nack_frag_count = self.nack_frag_count.wrapping_add(1);
     }
 
-    pub fn write_message(&mut self, reader_guid: &Guid, transport: &mut impl RtpsParticipant) {
-        if self.must_send_acknacks() {
-            self.set_must_send_acknacks(false);
-            self.increment_acknack_count();
-
-            let info_dst_submessage =
-                InfoDestinationSubmessage::new(self.remote_writer_guid().prefix());
-
-            let base = self.available_changes_max() + 1;
-            let window_end = base.saturating_add(MAX_OUT_OF_ORDER_WINDOW);
-
-            // We report missing changes excluding those where we have received at least one fragment
-            let missing_changes = self
-                .missing_changes()
-                .take_while(|&sn| sn < window_end)
-                .filter(|x| !self.frag_buffer.iter().any(|f| &f.writer_sn() == x));
-            let acknack_submessage = AckNackSubmessage::new(
-                true,
-                reader_guid.entity_id(),
-                self.remote_writer_guid().entity_id(),
-                SequenceNumberSet::new(base, missing_changes),
-                self.acknack_count(),
-            );
-
-            let missing_change_fragments_seq_num = self
-                .missing_changes()
-                .take_while(|&sn| sn < window_end)
-                .find(|s| self.frag_buffer.iter().any(|x| &x.writer_sn() == s));
-
-            if let Some(missing_change_fragments_seq_num) = missing_change_fragments_seq_num {
-                let frag = self
-                    .frag_buffer
-                    .iter()
-                    .find(|x| x.writer_sn() == missing_change_fragments_seq_num)
-                    .expect("Must exist");
-                let total_fragments_expected =
-                    frag.data_size().div_ceil(frag.fragment_size() as u32);
-                let mut missing_fragments_iter = (1..=total_fragments_expected)
-                    .filter(|frag_num| {
-                        !self.frag_buffer.iter().any(|f| {
-                            f.writer_sn() == missing_change_fragments_seq_num
-                                && &f.fragment_starting_num() == frag_num
-                        })
-                    })
-                    .peekable();
-
-                let base = *missing_fragments_iter
-                    .peek()
-                    .expect("At least a fragment must be missing");
-                let fragment_number_state = FragmentNumberSet::new(base, missing_fragments_iter);
-                self.increment_nack_frag_count();
-                let nack_frag_submessage = NackFragSubmessage::new(
-                    reader_guid.entity_id(),
-                    self.remote_writer_guid().entity_id(),
-                    missing_change_fragments_seq_num,
-                    fragment_number_state,
-                    self.nack_frag_count,
-                );
-
-                let mut writer = transport.writer(self.unicast_locator_list());
-                write_submessages_into_transport(
-                    &[
-                        &info_dst_submessage,
-                        &acknack_submessage,
-                        &nack_frag_submessage,
-                    ],
-                    reader_guid.prefix(),
-                    &mut writer,
-                );
-                writer.flush();
-            } else {
-                let mut writer = transport.writer(self.unicast_locator_list());
-                write_submessages_into_transport(
-                    &[&info_dst_submessage, &acknack_submessage],
-                    reader_guid.prefix(),
-                    &mut writer,
-                );
-                writer.flush();
-            }
-        }
+    pub fn frag_buffer(&self) -> &[DataFragSubmessage] {
+        &self.frag_buffer
     }
 
     pub fn is_historical_data_received(&self) -> bool {
