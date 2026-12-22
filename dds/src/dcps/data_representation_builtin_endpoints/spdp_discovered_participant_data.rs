@@ -97,70 +97,59 @@ impl BuiltinEndpointSet {
     /*
     Bits 16-27 defined by the DDS-Security 1.1 Specification (Table 11)
     */
-    #[allow(dead_code)]
     pub const SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER: u32 = 1 << 16;
-    #[allow(dead_code)]
     pub const SEDP_BUILTIN_PUBLICATIONS_SECURE_READER: u32 = 1 << 17;
-    #[allow(dead_code)]
     pub const SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER: u32 = 1 << 18;
-    #[allow(dead_code)]
     pub const SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER: u32 = 1 << 19;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER: u32 = 1 << 20;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER: u32 = 1 << 21;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_STATELESS_MESSAGE_WRITER: u32 = 1 << 22;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_STATELESS_MESSAGE_READER: u32 = 1 << 23;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_WRITER: u32 = 1 << 24;
-    #[allow(dead_code)]
     pub const BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_READER: u32 = 1 << 25;
     pub const SPDP_BUILTIN_PARTICIPANT_SECURE_WRITER: u32 = 1 << 26;
     pub const SPDP_BUILTIN_PARTICIPANT_SECURE_READER: u32 = 1 << 27;
 
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SEDP_PUBLICATIONS_SECURE_WRITER: u32 =
         Self::SEDP_BUILTIN_PUBLICATIONS_SECURE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SEDP_PUBLICATIONS_SECURE_READER: u32 =
         Self::SEDP_BUILTIN_PUBLICATIONS_SECURE_READER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SEDP_SUBSCRIPTIONS_SECURE_WRITER: u32 =
         Self::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SEDP_SUBSCRIPTIONS_SECURE_READER: u32 =
         Self::SEDP_BUILTIN_SUBSCRIPTIONS_SECURE_READER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_MESSAGE_SECURE_WRITER: u32 =
         Self::BUILTIN_PARTICIPANT_MESSAGE_SECURE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_MESSAGE_SECURE_READER: u32 =
         Self::BUILTIN_PARTICIPANT_MESSAGE_SECURE_READER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_STATELESS_MESSAGE_WRITER: u32 =
         Self::BUILTIN_PARTICIPANT_STATELESS_MESSAGE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_STATELESS_MESSAGE_READER: u32 =
         Self::BUILTIN_PARTICIPANT_STATELESS_MESSAGE_READER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_VOLATILE_MESSAGE_SECURE_WRITER: u32 =
         Self::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_PARTICIPANT_VOLATILE_MESSAGE_SECURE_READER: u32 =
         Self::BUILTIN_PARTICIPANT_VOLATILE_MESSAGE_SECURE_READER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SPDP_PARTICIPANT_SECURE_WRITER: u32 =
         Self::SPDP_BUILTIN_PARTICIPANT_SECURE_WRITER;
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BUILTIN_ENDPOINT_SPDP_PARTICIPANT_SECURE_READER: u32 =
         Self::SPDP_BUILTIN_PARTICIPANT_SECURE_READER;
 
     pub const BUILTIN_ENDPOINT_TOPICS_ANNOUNCER: u32 = 1 << 28;
     pub const BUILTIN_ENDPOINT_TOPICS_DETECTOR: u32 = 1 << 29;
 
-    #[allow(dead_code)]
     pub fn new(value: u32) -> Self {
         Self(value)
     }
@@ -175,15 +164,15 @@ impl BuiltinEndpointSet {
 pub struct BuiltinEndpointQos(pub u32);
 
 impl BuiltinEndpointQos {
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub const BEST_EFFORT_PARTICIPANT_MESSAGE_DATA_READER: u32 = 1 << 29;
 
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub fn new(value: u32) -> Self {
         Self(value)
     }
 
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub fn has(&self, endpoint: u32) -> bool {
         (self.0 & endpoint) == endpoint
     }

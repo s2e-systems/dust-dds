@@ -66,7 +66,7 @@ pub const PID_ORIGINAL_WRITER_INFO: ParameterId = 0x0061;
 pub const PID_GROUP_COHERENT_SET: ParameterId = 0x0063;
 pub const PID_GROUP_SEQ_NUM: ParameterId = 0x0064;
 pub const PID_WRITER_GROUP_INFO: ParameterId = 0x0065;
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub const PID_SECURE_WRITER_GROUP_INFO: ParameterId = 0x0066;
 
 #[allow(overflowing_literals)]

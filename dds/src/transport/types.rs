@@ -11,18 +11,15 @@ pub type TransportHandle = [u8; 4];
 
 // Table 9.1 - entityKind octet of an EntityId_t
 pub const USER_DEFINED_UNKNOWN: Octet = 0x00;
-#[allow(dead_code)]
 pub const BUILT_IN_UNKNOWN: Octet = 0xc0;
 pub const BUILT_IN_PARTICIPANT: Octet = 0xc1;
 pub const USER_DEFINED_WRITER_WITH_KEY: Octet = 0x02;
 pub const BUILT_IN_WRITER_WITH_KEY: Octet = 0xc2;
 pub const USER_DEFINED_WRITER_NO_KEY: Octet = 0x03;
-#[allow(dead_code)]
 pub const BUILT_IN_WRITER_NO_KEY: Octet = 0xc3;
 pub const USER_DEFINED_READER_WITH_KEY: Octet = 0x07;
 pub const BUILT_IN_READER_WITH_KEY: Octet = 0xc7;
 pub const USER_DEFINED_READER_NO_KEY: Octet = 0x04;
-#[allow(dead_code)]
 pub const BUILT_IN_READER_NO_KEY: Octet = 0xc4;
 pub const USER_DEFINED_WRITER_GROUP: Octet = 0x08;
 pub const BUILT_IN_WRITER_GROUP: Octet = 0xc8;
@@ -200,16 +197,13 @@ pub struct Locator {
     pub(crate) address: [Octet; 16],
 }
 
-#[allow(dead_code)]
 pub const LOCATOR_KIND_INVALID: Long = -1;
-#[allow(dead_code)]
 pub const LOCATOR_KIND_RESERVED: Long = 0;
 pub const LOCATOR_KIND_UDP_V4: Long = 1;
 pub const LOCATOR_KIND_UDP_V6: Long = 2;
 pub const LOCATOR_PORT_INVALID: UnsignedLong = 0;
 pub const LOCATOR_ADDRESS_INVALID: [Octet; 16] = [0; 16];
 
-#[allow(dead_code)]
 pub const LOCATOR_INVALID: Locator = Locator::new(
     LOCATOR_KIND_INVALID,
     LOCATOR_PORT_INVALID,
@@ -268,7 +262,7 @@ pub type VendorId = [Octet; 2];
 /// ChangeCount_t
 /// Type used to hold a counter representing the number of HistoryCache changes that belong to a certain category.
 /// For example, the number of changes that have been filtered for an RTPS Reader endpoint.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub struct ChangeCount {
     high: Long,
     low: UnsignedLong,

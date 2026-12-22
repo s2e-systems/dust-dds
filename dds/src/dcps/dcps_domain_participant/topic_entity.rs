@@ -58,7 +58,6 @@ pub struct TopicEntity {
     pub listener_sender: Option<MpscSender<ListenerMail>>,
     pub listener_mask: StatusMask,
     pub type_information: TypeInformation,
-    #[allow(dead_code)]
     pub security_config: Option<TopicSecurityConfig>,
 }
 

@@ -1256,7 +1256,7 @@ impl DcpsDomainParticipant {
     /// invoke this operation when a remote participant's identity or permissions are revoked,
     /// and wait for `BuiltinParticipantVolatileMessageSecureWriter` acknowledgements (or timeout)
     /// before calling `activate_key_revision`.
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub(crate) fn revise_and_exchange_local_entity_keys<Crypto: Cryptographic>(
         &mut self,
         now: Time,

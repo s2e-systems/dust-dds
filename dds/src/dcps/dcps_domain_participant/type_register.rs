@@ -188,7 +188,6 @@ impl TypeRegister {
     }
 
     /// Gets the `DynamicType` for a locally registered type if available.
-    #[allow(dead_code)]
     pub fn get_dynamic_type(&self, type_id: &TypeIdentifier) -> Option<DynamicType<'static>> {
         self.types
             .iter()

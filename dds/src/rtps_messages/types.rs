@@ -207,10 +207,8 @@ fn nanosec_to_fraction(nanosec: u32) -> u32 {
     (((nanosec as u64 * (1u64 << 32)) + 500_000_000) / 1_000_000_000) as u32
 }
 
-#[allow(dead_code)]
 pub const TIME_ZERO: Time = Time::new(0, 0);
 pub const TIME_INVALID: Time = Time::new(0xffffffff, 0xffffffff);
-#[allow(dead_code)]
 pub const TIME_INFINITE: Time = Time::new(0xffffffff, 0xfffffffe);
 
 impl WriteIntoBytes for Time {
@@ -255,10 +253,8 @@ pub type GroupDigest = [Octet; 16];
 
 /// UExtension4_t
 /// Type used to hold an undefined 4-byte value. It is intended to be used in future revisions of the specification.
-#[allow(dead_code)]
 pub type UExtension4 = [Octet; 4];
 
 /// WExtension8_t
 /// Type used to hold an undefined 8-byte value. It is intended to be used in future revisions of the specification.
-#[allow(dead_code)]
 pub type WExtension8 = [Octet; 8];

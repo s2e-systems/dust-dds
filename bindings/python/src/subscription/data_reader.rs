@@ -458,7 +458,7 @@ impl DataReader {
 }
 
 #[pyclass(from_py_object)]
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[derive(Clone)]
 pub struct Sample {
     data: Option<Py<PyAny>>,
