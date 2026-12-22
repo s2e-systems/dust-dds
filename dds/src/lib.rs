@@ -35,7 +35,7 @@ pub mod transport;
 /// Contains the Dust DDS runtime abstractions.
 pub mod runtime;
 
-#[doc(hidden)]
+/// Contains the Dust DDS security types and plugins.
 pub mod security;
 
 #[cfg(feature = "std")]

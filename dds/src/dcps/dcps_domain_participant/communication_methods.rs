@@ -3551,7 +3551,7 @@ fn write_reader_proxy_reliable<Crypto: Cryptographic>(
     }
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub(crate) fn write_stateful_reader_messages(
     reader: &mut DataReaderEntity<RtpsStatefulReader>,
     transport_participant: &mut impl crate::transport::interface::RtpsParticipant,

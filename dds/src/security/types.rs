@@ -196,34 +196,34 @@ impl ParticipantSecurityProtectionInfo {
 pub struct BuiltinEndpointSetExt(pub u32);
 
 impl BuiltinEndpointSetExt {
-    #[allow(dead_code)]
+    /// Bit representing the `TypeLookupServiceRequestSecureWriter` builtin endpoint (Table 12).
     pub const TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER: u32 = 1 << 0;
-    #[allow(dead_code)]
+    /// Bit representing the `TypeLookupServiceRequestSecureReader` builtin endpoint (Table 12).
     pub const TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER: u32 = 1 << 1;
-    #[allow(dead_code)]
+    /// Bit representing the `TypeLookupServiceReplySecureWriter` builtin endpoint (Table 12).
     pub const TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER: u32 = 1 << 2;
-    #[allow(dead_code)]
+    /// Bit representing the `TypeLookupServiceReplySecureReader` builtin endpoint (Table 12).
     pub const TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER: u32 = 1 << 3;
 
-    #[allow(dead_code)]
+    /// Alias for [`Self::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER`].
     pub const BUILTIN_ENDPOINT_TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER: u32 =
         Self::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_WRITER;
-    #[allow(dead_code)]
+    /// Alias for [`Self::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER`].
     pub const BUILTIN_ENDPOINT_TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER: u32 =
         Self::TYPE_LOOKUP_SERVICE_REQUEST_SECURE_READER;
-    #[allow(dead_code)]
+    /// Alias for [`Self::TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER`].
     pub const BUILTIN_ENDPOINT_TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER: u32 =
         Self::TYPE_LOOKUP_SERVICE_REPLY_SECURE_WRITER;
-    #[allow(dead_code)]
+    /// Alias for [`Self::TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER`].
     pub const BUILTIN_ENDPOINT_TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER: u32 =
         Self::TYPE_LOOKUP_SERVICE_REPLY_SECURE_READER;
 
-    #[allow(dead_code)]
+    /// Creates a new [`BuiltinEndpointSetExt`] from a raw bitmask value.
     pub fn new(value: u32) -> Self {
         Self(value)
     }
 
-    #[allow(dead_code)]
+    /// Returns `true` if all bits in `endpoint` are set in this endpoint set.
     pub fn has(&self, endpoint: u32) -> bool {
         (self.0 & endpoint) == endpoint
     }
