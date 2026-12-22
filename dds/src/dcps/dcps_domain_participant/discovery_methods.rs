@@ -1064,7 +1064,7 @@ impl DcpsDomainParticipant {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         access_control_plugin,
@@ -1869,7 +1869,7 @@ impl DcpsDomainParticipant {
         data_writer.remove_matched_subscription(&subscription_handle);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         access_control_plugin,
@@ -3349,7 +3349,7 @@ impl DcpsDomainParticipant {
             .is_compatible_with(&remote_symmetric_cipher)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,

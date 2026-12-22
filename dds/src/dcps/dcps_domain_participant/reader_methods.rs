@@ -72,7 +72,7 @@ pub fn deserialize_topic_type(
 }
 
 impl DcpsDomainParticipant {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(self))]
     pub fn read(
         &mut self,
@@ -125,7 +125,7 @@ impl DcpsDomainParticipant {
         Ok((type_support, sample_list))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(self))]
     pub fn take(
         &mut self,
@@ -178,7 +178,7 @@ impl DcpsDomainParticipant {
         Ok((type_support, sample_list))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(self))]
     pub fn read_next_instance(
         &mut self,
@@ -219,7 +219,7 @@ impl DcpsDomainParticipant {
         Ok((type_support, sample_list))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(self))]
     pub fn take_next_instance(
         &mut self,
@@ -347,7 +347,7 @@ impl DcpsDomainParticipant {
         Ok(data_reader.get_matched_publications())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,
@@ -671,7 +671,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         transport_participant,

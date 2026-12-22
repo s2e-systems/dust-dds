@@ -824,7 +824,7 @@ impl AccessControl for StubAccessControl {
 }
 
 #[derive(Default)]
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity)]
 pub struct StubCryptographic {
     pub next_handle: u64,
     pub register_local_participant_fn: Option<

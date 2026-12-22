@@ -82,7 +82,6 @@ pub type SubmessageFlag = bool;
 /// DATA, GAP, HEARTBEAT, ACKNACK, PAD, INFO_TS, INFO_REPLY, INFO_DST, INFO_SRC, DATA_FRAG, NACK_FRAG, HEARTBEAT_FRAG
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[allow(non_camel_case_types)]
-#[allow(clippy::upper_case_acronyms)]
 pub enum SubmessageKind {
     DATA,
     GAP,

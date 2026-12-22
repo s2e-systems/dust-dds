@@ -47,7 +47,6 @@ impl UserDefinedSubscriber {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn read(
         &mut self,
         data_reader_handle: &InstanceHandle,
@@ -85,7 +84,6 @@ impl UserDefinedSubscriber {
         Ok((sample_list, data_reader.topic_name.clone()))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn take(
         &mut self,
         data_reader_handle: &InstanceHandle,
@@ -123,7 +121,6 @@ impl UserDefinedSubscriber {
         Ok((sample_list, data_reader.topic_name.clone()))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn read_next_instance(
         &mut self,
         data_reader_handle: &InstanceHandle,
@@ -161,7 +158,6 @@ impl UserDefinedSubscriber {
         Ok((sample_list, data_reader.topic_name.clone()))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn take_next_instance(
         &mut self,
         data_reader_handle: &InstanceHandle,

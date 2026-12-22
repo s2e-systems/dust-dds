@@ -29,7 +29,7 @@ pub struct HeaderExtensionSubmessage<'a> {
 }
 
 impl<'a> HeaderExtensionSubmessage<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         length_flag: SubmessageFlag,
         timestamp_flag: SubmessageFlag,

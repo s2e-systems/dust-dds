@@ -86,7 +86,7 @@ pub(crate) fn remove_remote_handles<Auth: Authentication, Access: AccessControl>
 /// Checks AccessControl permissions before matching a local `DataWriter` with a
 /// discovered remote `DataReader` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.11, 9.4.2.9.13).
 /// Returns `Some(relay_only)` if matching is allowed, or `None` if denied.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check_remote_datareader_access<Auth: Authentication, Access: AccessControl>(
     local_prefix: GuidPrefix,
     domain_id: DomainId,
@@ -137,7 +137,7 @@ pub(crate) fn check_remote_datareader_access<Auth: Authentication, Access: Acces
 
 /// Checks AccessControl permissions before matching a local `DataReader` with a
 /// discovered remote `DataWriter` (Sections 9.8.8.1, 9.8.8.2, 9.4.2.9.10, 9.4.2.9.14).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check_remote_datawriter_access<Auth: Authentication, Access: AccessControl>(
     local_prefix: GuidPrefix,
     domain_id: DomainId,
@@ -198,7 +198,7 @@ pub(crate) fn check_remote_datawriter_access<Auth: Authentication, Access: Acces
 /// Checks instance-level AccessControl permissions (`check_remote_datawriter_register_instance`
 /// and `check_remote_datawriter_dispose_instance`) when receiving a sample from a remote
 /// `DataWriter` on a write-protected `DataReader` (Section 9.8.8.2 Figure 27).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check_remote_datawriter_instance_access<
     Auth: Authentication,
     Access: AccessControl,
@@ -365,7 +365,6 @@ impl DcpsDomainParticipant {
             .find(|p| p.guid_prefix == prefix)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn complete_remote_authentication<
         Auth: Authentication,
         Access: AccessControl,
@@ -473,7 +472,7 @@ impl DcpsDomainParticipant {
         self.remove_discovered_participant(&handle, now);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn authorize_remote_participant<
         Auth: Authentication,
         Access: AccessControl,
@@ -613,7 +612,7 @@ impl DcpsDomainParticipant {
     /// Re-checks `check_remote_participant` on a QoS update for an already-authenticated
     /// remote participant (Section 9.4.2.9.9). Returns `false` if access is denied and
     /// the participant was removed/ignored.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn check_remote_participant_qos_update<
         Auth: Authentication,
         Access: AccessControl,
@@ -709,7 +708,7 @@ impl DcpsDomainParticipant {
 
     /// Calls `validate_remote_identity` synchronously and advances the
     /// discovered participant's inline auth state.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn run_validate_remote_identity<
         Auth: Authentication,
         Access: AccessControl,
@@ -849,7 +848,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn run_begin_handshake_request<
         Auth: Authentication,
         Access: AccessControl,
@@ -965,7 +964,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn run_begin_handshake_reply<
         Auth: Authentication,
         Access: AccessControl,
@@ -1087,7 +1086,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn run_process_handshake<Auth: Authentication, Access: AccessControl, Crypto: Cryptographic>(
         &mut self,
         remote_guid: Guid,
@@ -1199,7 +1198,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn finalize_handshake<Auth: Authentication, Access: AccessControl, Crypto: Cryptographic>(
         &mut self,
         remote_guid: Guid,
@@ -1276,7 +1275,7 @@ impl DcpsDomainParticipant {
     /// Handles an incoming `ParticipantStatelessMessage` synchronously using
     /// the participant-owned authentication plugin and handles, discarding
     /// unexpected messages.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn handle_stateless_security_message<
         Auth: Authentication,
         Access: AccessControl,
@@ -1441,7 +1440,7 @@ impl DcpsDomainParticipant {
     }
 
     /// Processes any due authentication retries or handshake message resends.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn handle_security_retry<
         Auth: Authentication,
         Access: AccessControl,

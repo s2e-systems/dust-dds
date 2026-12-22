@@ -523,7 +523,7 @@ impl<T> DataReaderEntity<T> {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn create_sample_collection(
         &mut self,
         max_samples: i32,
@@ -638,7 +638,7 @@ impl<T> DataReaderEntity<T> {
             }
         }
 
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments)]
         fn match_sample<'a>(
             cache_change: &ReaderSample,
             specific_instance_handle: &Option<InstanceHandle>,

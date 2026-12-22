@@ -229,7 +229,7 @@ impl TopicQos {
         ownership = OwnershipQosPolicy::default(),
         representation = DataRepresentationQosPolicy::default(),
     ))]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         topic_data: TopicDataQosPolicy,
         durability: DurabilityQosPolicy,
@@ -347,7 +347,7 @@ impl DataWriterQos {
         writer_data_lifecycle = WriterDataLifecycleQosPolicy::default(),
         representation = DataRepresentationQosPolicy::default(),
     ))]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         durability: DurabilityQosPolicy,
         deadline: DeadlineQosPolicy,
@@ -474,7 +474,7 @@ impl DataReaderQos {
         representation = DataRepresentationQosPolicy::default(),
         type_consistency = TypeConsistencyEnforcementQosPolicy::default(),
     ))]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         durability: DurabilityQosPolicy,
         deadline: DeadlineQosPolicy,
