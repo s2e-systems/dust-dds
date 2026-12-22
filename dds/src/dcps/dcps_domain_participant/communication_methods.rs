@@ -2658,7 +2658,12 @@ impl DcpsDomainParticipant {
                 participant_config,
             );
         }
-        self.process_pending_write_samples(now, transport_participant);
+        self.process_pending_write_samples(
+            now,
+            transport_participant,
+            crypto_plugin,
+            crypto_handles,
+        );
     }
 }
 

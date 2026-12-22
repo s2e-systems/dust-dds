@@ -5,8 +5,9 @@ use crate::{
     dcps::{
         channels::oneshot::{OneshotReceiver, OneshotSender, oneshot},
         dcps_domain_participant::{
-            communication_methods::write_stateful_writer_messages, crypto_methods::CryptoHandles,
-            data_writer_entity::serialize, participant_entity::DcpsDomainParticipant,
+            communication_methods::write_stateful_writer_messages_secure,
+            crypto_methods::CryptoHandles, data_writer_entity::serialize,
+            participant_entity::DcpsDomainParticipant,
             user_defined_data_writer::PendingWriteSample,
         },
         listeners::data_writer_listener::DcpsDataWriterListener,
@@ -218,8 +219,9 @@ impl DcpsDomainParticipant {
         data_writer.register_w_timestamp(dynamic_data, &type_support, timestamp)
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn unregister_instance(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    #[expect(clippy::too_many_arguments)]
+    pub fn unregister_instance<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
@@ -227,7 +229,13 @@ impl DcpsDomainParticipant {
         timestamp: Time,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         let Some(publisher) = self
             .domain_participant
             .user_defined_publisher_list
@@ -300,7 +308,22 @@ impl DcpsDomainParticipant {
                     change.inline_qos.instance_handle = Some(md5_key_hash);
                 }
             }
-            write_stateful_writer_messages(data_writer, now, transport_participant);
+            let (is_payload_protected, is_submessage_protected) = data_writer
+                .security_config
+                .as_ref()
+                .map_or((false, false), |c| {
+                    (c.is_payload_protected, c.is_submessage_protected)
+                });
+            write_stateful_writer_messages_secure(
+                &mut data_writer.writer,
+                is_payload_protected,
+                is_submessage_protected,
+                now,
+                transport_participant,
+                crypto_plugin,
+                crypto_handles,
+                participant_config,
+            );
             data_writer.prune_obsolete_changes();
         }
         res
@@ -350,8 +373,9 @@ impl DcpsDomainParticipant {
             .then_some(instance_handle))
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn write_w_timestamp(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    #[expect(clippy::too_many_arguments)]
+    pub fn write_w_timestamp<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
@@ -359,6 +383,8 @@ impl DcpsDomainParticipant {
         timestamp: Time,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &CryptoHandles<Crypto>,
     ) -> DdsResult<Option<OneshotReceiver<DdsResult<()>>>> {
         let Some(publisher) = self
             .domain_participant
@@ -466,14 +492,34 @@ impl DcpsDomainParticipant {
             }
         }
 
-        write_stateful_writer_messages(data_writer, now, transport_participant);
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
+        let (is_payload_protected, is_submessage_protected) = data_writer
+            .security_config
+            .as_ref()
+            .map_or((false, false), |c| {
+                (c.is_payload_protected, c.is_submessage_protected)
+            });
+        write_stateful_writer_messages_secure(
+            &mut data_writer.writer,
+            is_payload_protected,
+            is_submessage_protected,
+            now,
+            transport_participant,
+            crypto_plugin,
+            crypto_handles,
+            participant_config,
+        );
         data_writer.prune_obsolete_changes();
 
         Ok(None)
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn dispose_w_timestamp(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    #[expect(clippy::too_many_arguments)]
+    pub fn dispose_w_timestamp<Crypto: crate::security::plugins::cryptographic::Cryptographic>(
         &mut self,
         publisher_handle: &InstanceHandle,
         data_writer_handle: &InstanceHandle,
@@ -481,7 +527,13 @@ impl DcpsDomainParticipant {
         timestamp: Time,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         let Some(publisher) = self
             .domain_participant
             .user_defined_publisher_list
@@ -554,7 +606,22 @@ impl DcpsDomainParticipant {
                     change.inline_qos.instance_handle = Some(md5_key_hash);
                 }
             }
-            write_stateful_writer_messages(data_writer, now, transport_participant);
+            let (is_payload_protected, is_submessage_protected) = data_writer
+                .security_config
+                .as_ref()
+                .map_or((false, false), |c| {
+                    (c.is_payload_protected, c.is_submessage_protected)
+                });
+            write_stateful_writer_messages_secure(
+                &mut data_writer.writer,
+                is_payload_protected,
+                is_submessage_protected,
+                now,
+                transport_participant,
+                crypto_plugin,
+                crypto_handles,
+                participant_config,
+            );
             data_writer.prune_obsolete_changes();
         }
         res
@@ -609,7 +676,7 @@ impl DcpsDomainParticipant {
         access_control_plugin: Option<&mut Access>,
         permissions_handle: Option<&Access::PermissionsHandle>,
         remote_handles: &[crate::dcps::dcps_domain_participant::security_methods::RemoteParticipantSecurityHandles<Auth, Access>],
-        crypto_plugin: Option<&mut Crypto>,
+        mut crypto_plugin: Option<&mut Crypto>,
         crypto_handles: &mut CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let Some(publisher) = self
@@ -643,7 +710,7 @@ impl DcpsDomainParticipant {
                 access_control_plugin,
                 permissions_handle,
                 remote_handles,
-                crypto_plugin,
+                crypto_plugin.as_deref_mut(),
                 crypto_handles,
             );
 
@@ -658,7 +725,26 @@ impl DcpsDomainParticipant {
                     .iter_mut()
                     .find(|x| &x.instance_handle == data_writer_handle)
                 {
-                    write_stateful_writer_messages(data_writer, now, transport_participant);
+                    let participant_config = self
+                        .security_info
+                        .as_ref()
+                        .map(|s| &s.participant_security_config);
+                    let (is_payload_protected, is_submessage_protected) = data_writer
+                        .security_config
+                        .as_ref()
+                        .map_or((false, false), |c| {
+                            (c.is_payload_protected, c.is_submessage_protected)
+                        });
+                    write_stateful_writer_messages_secure(
+                        &mut data_writer.writer,
+                        is_payload_protected,
+                        is_submessage_protected,
+                        now,
+                        transport_participant,
+                        crypto_plugin,
+                        crypto_handles,
+                        participant_config,
+                    );
                 }
             }
         }
@@ -907,11 +993,19 @@ impl DcpsDomainParticipant {
         }
     }
 
-    pub fn process_pending_write_samples(
+    pub fn process_pending_write_samples<
+        Crypto: crate::security::plugins::cryptographic::Cryptographic,
+    >(
         &mut self,
         now: Time,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &CryptoHandles<Crypto>,
     ) {
+        let participant_config = self
+            .security_info
+            .as_ref()
+            .map(|s| &s.participant_security_config);
         for publisher in &mut self.domain_participant.user_defined_publisher_list {
             for data_writer in &mut publisher.data_writer_list {
                 if let Some(pending) = &data_writer.pending_write_sample {
@@ -993,7 +1087,22 @@ impl DcpsDomainParticipant {
                             pending.reply_sender.send(write_result);
                         } else {
                             pending.reply_sender.send(Ok(()));
-                            write_stateful_writer_messages(data_writer, now, transport_participant);
+                            let (is_payload_protected, is_submessage_protected) = data_writer
+                                .security_config
+                                .as_ref()
+                                .map_or((false, false), |c| {
+                                    (c.is_payload_protected, c.is_submessage_protected)
+                                });
+                            write_stateful_writer_messages_secure(
+                                &mut data_writer.writer,
+                                is_payload_protected,
+                                is_submessage_protected,
+                                now,
+                                transport_participant,
+                                crypto_plugin.as_deref_mut(),
+                                crypto_handles,
+                                participant_config,
+                            );
                             data_writer.prune_obsolete_changes();
                         }
                     }

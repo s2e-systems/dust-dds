@@ -95,7 +95,7 @@ use crate::{
             ENTITYID_TL_SVC_REPLY_SECURE_READER, ENTITYID_TL_SVC_REPLY_SECURE_WRITER,
             ENTITYID_TL_SVC_REQ_SECURE_READER, ENTITYID_TL_SVC_REQ_SECURE_WRITER,
         },
-        plugins::authentication::Authentication,
+        plugins::{authentication::Authentication, cryptographic::Cryptographic},
         types::{
             BuiltinEndpointSetExt, PARTICIPANT_SECURITY_ATTRIBUTES_INFO_DEFAULT,
             ParticipantSecurityProtectionInfo,
@@ -117,28 +117,38 @@ use alloc::{
 use regex::Regex;
 
 impl DcpsDomainParticipant {
-    pub fn announce_participant_if_needed(
+    pub fn announce_participant_if_needed<Crypto: Cryptographic>(
         &mut self,
         now: Time,
         participant_announcement_interval: Duration,
         domain_tag: String,
         transport: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) {
         if let Some(time_until) =
             self.time_until_participant_announcement(now, participant_announcement_interval)
         {
             if time_until == Duration::new(0, 0) {
-                self.announce_participant(now, domain_tag, transport);
+                self.announce_participant(
+                    now,
+                    domain_tag,
+                    transport,
+                    crypto_plugin,
+                    crypto_handles,
+                );
             }
         }
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn announce_participant(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn announce_participant<Crypto: Cryptographic>(
         &mut self,
         now: Time,
         domain_tag: String,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        mut crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) {
         if self.domain_participant.enabled {
             self.domain_participant.last_announcement_timestamp = Some(now);
@@ -211,12 +221,19 @@ impl DcpsDomainParticipant {
                 )
                 .ok();
             }
-            super::communication_methods::write_stateless_writer_messages(
+            let participant_config = self
+                .security_info
+                .as_ref()
+                .map(|s| &s.participant_security_config);
+            super::communication_methods::write_stateless_writer_messages_secure(
                 &mut self
                     .domain_participant
                     .builtin_publisher
                     .dcps_participant_writer,
                 transport_participant,
+                crypto_plugin.as_deref_mut(),
+                crypto_handles,
+                participant_config,
             );
 
             if let (Some(security_data), Some(secure_writer)) = (
@@ -245,10 +262,17 @@ impl DcpsDomainParticipant {
                         None,
                     )
                     .ok();
-                super::communication_methods::write_stateful_writer_messages(
+                super::communication_methods::write_stateful_writer_messages_secure(
                     secure_writer,
+                    false,
+                    security_data
+                        .participant_security_config
+                        .is_discovery_protected,
                     now,
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
+                    Some(&security_data.participant_security_config),
                 );
             }
         }
@@ -3374,7 +3398,7 @@ impl DcpsDomainParticipant {
         local_identity_handle: Option<&Auth::IdentityHandle>,
         access_control_plugin: Option<&mut Access>,
         remote_handles: &mut Vec<RemoteParticipantSecurityHandles<Auth, Access>>,
-        crypto_plugin: Option<&mut Crypto>,
+        mut crypto_plugin: Option<&mut Crypto>,
         crypto_handles: &mut crate::dcps::dcps_domain_participant::crypto_methods::CryptoHandles<
             Crypto,
         >,
@@ -3486,7 +3510,13 @@ impl DcpsDomainParticipant {
                     .discovered_participant_list
                     .push(discovered_participant_info);
 
-                self.announce_participant(now, domain_tag, transport_participant);
+                self.announce_participant(
+                    now,
+                    domain_tag,
+                    transport_participant,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
+                );
 
                 if should_start_auth {
                     self.add_matched_stateless_builtin_endpoints(discovered_participant_data);
