@@ -2747,7 +2747,7 @@ fn send_writer_submessages_secure<Crypto: Cryptographic>(
         }
     });
 
-    if !is_submessage_protected && !(needs_rtps_encoding && crypto_plugin.is_some()) {
+    if !(is_submessage_protected || needs_rtps_encoding && crypto_plugin.is_some()) {
         let mut all: Vec<&(dyn Submessage + Send)> =
             Vec::with_capacity(interpreter_submessages.len() + protected_submessages.len());
         all.extend_from_slice(interpreter_submessages);
@@ -2827,7 +2827,7 @@ fn send_reader_submessages_secure<Crypto: Cryptographic>(
         }
     });
 
-    if !is_submessage_protected && !(needs_rtps_encoding && crypto_plugin.is_some()) {
+    if !(is_submessage_protected || needs_rtps_encoding && crypto_plugin.is_some()) {
         let mut all: Vec<&(dyn Submessage + Send)> =
             Vec::with_capacity(interpreter_submessages.len() + protected_submessages.len());
         all.extend_from_slice(interpreter_submessages);
