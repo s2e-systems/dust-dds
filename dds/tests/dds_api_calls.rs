@@ -12,10 +12,10 @@ use dust_dds::{
             SubscriberQos, TopicQos,
         },
         qos_policy::{
-            GroupDataQosPolicy, HistoryQosPolicy, HistoryQosPolicyKind, Length,
-            PresentationQosPolicy, PresentationQosPolicyAccessScopeKind, ReliabilityQosPolicy,
-            ReliabilityQosPolicyKind, ResourceLimitsQosPolicy, TopicDataQosPolicy,
-            UserDataQosPolicy,
+            DurabilityQosPolicy, DurabilityQosPolicyKind, GroupDataQosPolicy, HistoryQosPolicy,
+            HistoryQosPolicyKind, Length, PresentationQosPolicy,
+            PresentationQosPolicyAccessScopeKind, ReliabilityQosPolicy, ReliabilityQosPolicyKind,
+            ResourceLimitsQosPolicy, TopicDataQosPolicy, UserDataQosPolicy,
         },
         sample_info::{ANY_INSTANCE_STATE, ANY_SAMPLE_STATE, ANY_VIEW_STATE},
         status::{NO_STATUS, StatusKind},
@@ -114,6 +114,11 @@ fn data_writer_write_more_than_max_samples_per_instances_should_fail() {
         },
         history: HistoryQosPolicy {
             kind: HistoryQosPolicyKind::KeepAll,
+        },
+        // Kept for late joiners, so the sample stays in the history. A volatile
+        // writer without readers drops a sample as soon as it's written.
+        durability: DurabilityQosPolicy {
+            kind: DurabilityQosPolicyKind::TransientLocal,
         },
         ..Default::default()
     };

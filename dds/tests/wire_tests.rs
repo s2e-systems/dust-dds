@@ -6,7 +6,10 @@ use std::sync::Arc;
 use dust_dds::{
     dds_async::domain_participant_factory::DomainParticipantFactoryAsync,
     domain::domain_participant::DomainParticipant,
-    infrastructure::{listener::NO_LISTENER, qos::QosKind, status::NO_STATUS},
+    infrastructure::{
+        configuration::DustDdsConfigurationBuilder, listener::NO_LISTENER, qos::QosKind,
+        status::NO_STATUS,
+    },
     rtps_messages::{
         overall_structure::RtpsMessageWrite,
         submessage_elements::{Data, ParameterList},
@@ -574,4 +577,111 @@ fn stale_participant_lease_expiry_unmatches_reader_and_unblocks_writer() {
         writer.get_matched_subscriptions().unwrap().is_empty(),
         "Expired participant's reader must not be re-matched by later discovery cycles"
     );
+}
+
+struct CapturingWriter {
+    sent: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    buffer: Vec<u8>,
+}
+
+impl Write for CapturingWriter {
+    fn write(&mut self, buf: &[u8]) {
+        self.buffer.extend_from_slice(buf);
+    }
+    fn flush(&mut self) {
+        self.sent
+            .lock()
+            .unwrap()
+            .push(core::mem::take(&mut self.buffer));
+    }
+}
+
+struct CapturingTransport {
+    sent: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    multicast: [Locator; 1],
+}
+
+impl RtpsParticipant for CapturingTransport {
+    type Writer<'a> = CapturingWriter;
+    fn guid(&self) -> Guid {
+        Guid::new([3; 12], ENTITYID_PARTICIPANT)
+    }
+    fn default_unicast_locator_list(&self) -> &[Locator] {
+        &[]
+    }
+    fn metatraffic_unicast_locator_list(&self) -> &[Locator] {
+        &[]
+    }
+    fn metatraffic_multicast_locator_list(&self) -> &[Locator] {
+        &self.multicast
+    }
+    fn default_multicast_locator_list(&self) -> &[Locator] {
+        &[]
+    }
+    fn fragment_size(&self) -> usize {
+        1000
+    }
+    fn writer<'a>(&'a mut self, _locator: &'a [Locator]) -> Self::Writer<'a> {
+        CapturingWriter {
+            sent: self.sent.clone(),
+            buffer: Vec::new(),
+        }
+    }
+    async fn read(&mut self) -> &[u8] {
+        core::future::pending().await
+    }
+}
+
+impl Transport for CapturingTransport {
+    type Participant = CapturingTransport;
+    fn create_participant(&mut self, _domain_id: i32) -> Self::Participant {
+        Self {
+            sent: self.sent.clone(),
+            multicast: self.multicast,
+        }
+    }
+    fn delete_participant(&mut self, _handle: Guid) {}
+}
+
+#[test]
+fn participant_announces_the_configured_lease_duration() {
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let transport = CapturingTransport {
+        sent: sent.clone(),
+        multicast: [Locator::new(
+            1,
+            7400,
+            [239, 255, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        )],
+    };
+    let factory =
+        DomainParticipantFactoryAsync::new(dust_dds::std_runtime::StdRuntime::default(), transport);
+    let configuration = DustDdsConfigurationBuilder::new()
+        .participant_lease_duration(core::time::Duration::from_secs(7))
+        .build()
+        .unwrap();
+    let _participant = dust_dds::std_runtime::executor::block_on(
+        factory
+            .participant_builder(TEST_DOMAIN_ID_GENERATOR.generate_unique_domain_id())
+            .configuration(configuration)
+            .create(),
+    )
+    .unwrap();
+
+    // PID_PARTICIPANT_LEASE_DURATION, length 8, 7 seconds, 0 fraction (little endian).
+    let lease_parameter = [2, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+    let announced = |sent: &Vec<Vec<u8>>| {
+        sent.iter().any(|m| {
+            m.windows(lease_parameter.len())
+                .any(|w| w == lease_parameter)
+        })
+    };
+    let start = std::time::Instant::now();
+    while !announced(&sent.lock().unwrap()) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "no SPDP announcement with a 7 s lease"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

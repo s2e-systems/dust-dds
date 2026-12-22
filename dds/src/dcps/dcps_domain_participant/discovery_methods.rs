@@ -187,7 +187,7 @@ impl DcpsDomainParticipant {
             let spdp_discovered_participant_data = SpdpDiscoveredParticipantData {
                 dds_participant_data: participant_builtin_topic_data.clone(),
                 participant_proxy: participant_proxy.clone(),
-                lease_duration: Duration::new(100, 0),
+                lease_duration: self.participant_lease_duration,
                 discovered_participant_list: Vec::new(),
             };
 
@@ -232,7 +232,7 @@ impl DcpsDomainParticipant {
                         identity_status_token: security_data.identity_status_token.clone(),
                     },
                     participant_proxy,
-                    lease_duration: Duration::new(100, 0),
+                    lease_duration: self.participant_lease_duration,
                     discovered_participant_list: Vec::new(),
                 };
                 secure_writer

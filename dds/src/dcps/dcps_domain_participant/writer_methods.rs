@@ -22,9 +22,7 @@ use crate::{
         error::{DdsError, DdsResult},
         instance::InstanceHandle,
         qos::{DataWriterQos, QosKind},
-        qos_policy::{
-            HistoryQosPolicyKind, PresentationQosPolicyAccessScopeKind, ReliabilityQosPolicyKind,
-        },
+        qos_policy::PresentationQosPolicyAccessScopeKind,
         status::{OfferedDeadlineMissedStatus, PublicationMatchedStatus, StatusKind},
         time::{DurationKind, Time},
     },
@@ -387,45 +385,24 @@ impl DcpsDomainParticipant {
             &data_writer.key_holder_type,
         )?;
 
-        if let HistoryQosPolicyKind::KeepLast(depth) = data_writer.qos.history.kind {
-            if data_writer.qos.reliability.kind == ReliabilityQosPolicyKind::Reliable {
-                let smallest_seq_num_instance = data_writer
-                    .registered_instance_info
-                    .iter()
-                    .find(|x| x.instance_handle == instance_handle)
-                    .and_then(|s| {
-                        if s.samples.len() == depth as usize {
-                            s.samples.front().copied()
-                        } else {
-                            None
-                        }
-                    });
-
-                if let Some(smallest_seq_num_instance) = smallest_seq_num_instance {
-                    if !data_writer
-                        .transport_writer
-                        .is_change_acknowledged(smallest_seq_num_instance)
-                    {
-                        if data_writer.pending_write_sample.is_some() {
-                            return Err(DdsError::Error(String::from(
-                                "Another writer already waiting for acknowledgements.",
-                            )));
-                        }
-                        let expiration_time = match data_writer.qos.reliability.max_blocking_time {
-                            DurationKind::Finite(t) => Some(now + t),
-                            DurationKind::Infinite => None,
-                        };
-                        let (reply_sender, reply_receiver) = oneshot();
-                        data_writer.pending_write_sample = Some(PendingWriteSample {
-                            dynamic_data: dynamic_data.clone(),
-                            timestamp,
-                            reply_sender,
-                            expiration_time,
-                        });
-                        return Ok(Some(reply_receiver));
-                    }
-                }
+        if data_writer.must_wait_for_acknowledgments(instance_handle) {
+            if data_writer.pending_write_sample.is_some() {
+                return Err(DdsError::Error(String::from(
+                    "Another writer already waiting for acknowledgements.",
+                )));
             }
+            let expiration_time = match data_writer.qos.reliability.max_blocking_time {
+                DurationKind::Finite(t) => Some(now + t),
+                DurationKind::Infinite => None,
+            };
+            let (reply_sender, reply_receiver) = oneshot();
+            data_writer.pending_write_sample = Some(PendingWriteSample {
+                dynamic_data: dynamic_data.clone(),
+                timestamp,
+                reply_sender,
+                expiration_time,
+            });
+            return Ok(Some(reply_receiver));
         }
 
         let (group_coherent_set, group_seq_num) = if publisher.qos.presentation.access_scope
@@ -925,33 +902,7 @@ impl DcpsDomainParticipant {
                         continue;
                     };
 
-                    let can_write = if let HistoryQosPolicyKind::KeepLast(depth) =
-                        data_writer.qos.history.kind
-                    {
-                        let smallest_seq_num_instance = data_writer
-                            .registered_instance_info
-                            .iter()
-                            .find(|x| x.instance_handle == instance_handle)
-                            .and_then(|s| {
-                                if s.samples.len() == depth as usize {
-                                    s.samples.front().copied()
-                                } else {
-                                    None
-                                }
-                            });
-
-                        if let Some(smallest_seq_num_instance) = smallest_seq_num_instance {
-                            !(data_writer.qos.reliability.kind
-                                == ReliabilityQosPolicyKind::Reliable)
-                                || data_writer
-                                    .transport_writer
-                                    .is_change_acknowledged(smallest_seq_num_instance)
-                        } else {
-                            true
-                        }
-                    } else {
-                        true
-                    };
+                    let can_write = !data_writer.must_wait_for_acknowledgments(instance_handle);
 
                     if can_write {
                         let pending = data_writer.pending_write_sample.take().unwrap();

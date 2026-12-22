@@ -208,6 +208,7 @@ pub struct DcpsDomainParticipant {
     pub domain_participant: DomainParticipantEntity,
     pub dcps_sender: DcpsSender,
     pub domain_tag: String,
+    pub participant_lease_duration: Duration,
     pub enable_type_information: bool,
     pub security_info: Option<DcpsParticipantSecurityInfo>,
 }
