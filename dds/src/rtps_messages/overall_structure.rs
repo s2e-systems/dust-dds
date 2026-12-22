@@ -380,13 +380,23 @@ impl<'a> Submessages<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self { data }
     }
-}
 
-impl<'a> Iterator for Submessages<'a> {
-    type Item = RtpsSubmessageReadKind<'a>;
+    /// Returns the remaining unparsed bytes in the iterator.
+    pub fn remaining_bytes(&self) -> &'a [u8] {
+        self.data
+    }
 
-    fn next(&mut self) -> Option<Self::Item> {
+    /// Advances the iterator past `count` raw bytes.
+    pub fn skip_bytes(&mut self, count: usize) {
+        let skip = count.min(self.data.len());
+        self.data = &self.data[skip..];
+    }
+
+    /// Parses and returns the next submessage along with its exact raw byte span
+    /// (including its 4-byte submessage header).
+    pub fn next_with_raw(&mut self) -> Option<(RtpsSubmessageReadKind<'a>, &'a [u8])> {
         while self.data.len() >= 4 {
+            let submessage_start = self.data;
             if let Ok(submessage_header) = SubmessageHeaderRead::try_read_from_bytes(&mut self.data)
             {
                 let mut submessage_length = submessage_header.submessage_length() as usize;
@@ -480,7 +490,8 @@ impl<'a> Iterator for Submessages<'a> {
                 self.data.consume(submessage_length);
 
                 if let Some(submessage) = res {
-                    return Some(submessage);
+                    let raw_len = 4 + submessage_length;
+                    return Some((submessage, &submessage_start[..raw_len]));
                 }
             } else {
                 self.data = &[];
@@ -488,6 +499,75 @@ impl<'a> Iterator for Submessages<'a> {
             }
         }
         None
+    }
+}
+
+impl<'a> Iterator for Submessages<'a> {
+    type Item = RtpsSubmessageReadKind<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_raw().map(|(submessage, _)| submessage)
+    }
+}
+
+/// Given a byte slice starting at a `SEC_PREFIX` (0x31) submessage, extracts the
+/// contiguous raw byte slice covering `[SEC_PREFIX, <middle submessage>, optional SEC_POSTFIX (0x32)]`
+/// and returns `(secure_group_bytes, remaining_bytes)`.
+pub fn extract_secure_submessage_group(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut cursor = data;
+
+    // 1. SEC_PREFIX
+    let prefix_hdr = SubmessageHeaderRead::try_read_from_bytes(&mut cursor).ok()?;
+    if prefix_hdr.submessage_id() != SEC_PREFIX {
+        return None;
+    }
+    let prefix_len = prefix_hdr.submessage_length() as usize;
+    if cursor.len() < prefix_len {
+        return None;
+    }
+    cursor.consume(prefix_len);
+
+    // 2. Middle submessage (SEC_BODY or plain submessage)
+    let mid_hdr = SubmessageHeaderRead::try_read_from_bytes(&mut cursor).ok()?;
+    let mut mid_len = mid_hdr.submessage_length() as usize;
+    if mid_len == 0 && matches!(mid_hdr.submessage_id(), DATA | DATA_FRAG | SEC_BODY) {
+        mid_len = cursor.len();
+    }
+    if cursor.len() < mid_len {
+        return None;
+    }
+    cursor.consume(mid_len);
+
+    // 3. Optional SEC_POSTFIX
+    if cursor.len() >= 4 {
+        let mut peek = cursor;
+        if let Ok(post_hdr) = SubmessageHeaderRead::try_read_from_bytes(&mut peek) {
+            if post_hdr.submessage_id() == SEC_POSTFIX {
+                let mut post_len = post_hdr.submessage_length() as usize;
+                if post_len == 0 {
+                    post_len = peek.len();
+                }
+                if peek.len() >= post_len {
+                    peek.consume(post_len);
+                    cursor = peek;
+                }
+            }
+        }
+    }
+
+    let consumed = data.len() - cursor.len();
+    Some((&data[..consumed], cursor))
+}
+
+/// Writes an RTPS message header followed by already-framed raw submessage byte slices.
+pub fn write_raw_rtps_message(
+    header: &RtpsMessageHeader,
+    raw_submessages: &[&[u8]],
+    buf: &mut dyn Write,
+) {
+    header.write_into_bytes(buf);
+    for raw_submessage in raw_submessages {
+        buf.write_all(raw_submessage).expect("buffer big enough");
     }
 }
 
@@ -502,6 +582,11 @@ impl<'a> RtpsMessageRead<'a> {
     /// Gets the RTPS message header.
     pub fn header(&self) -> RtpsMessageHeader {
         self.header
+    }
+
+    /// Returns the raw byte slice containing all submessages after the RTPS header.
+    pub fn submessages_data(&self) -> &'a [u8] {
+        self.submessages_data
     }
 
     /// Returns an iterator over the submessages contained in this message.
@@ -1107,5 +1192,54 @@ mod tests {
             RtpsSubmessageReadKind::HeaderExtension(..)
         ));
         assert!(matches!(submessages[1], RtpsSubmessageReadKind::Pad(..)));
+    }
+
+    #[test]
+    fn extract_secure_submessage_group_with_and_without_postfix() {
+        let prefix: [u8; 8] = [SEC_PREFIX, 0x01, 4, 0, 1, 2, 3, 4];
+        let body: [u8; 8] = [SEC_BODY, 0x01, 4, 0, 5, 6, 7, 8];
+        let postfix: [u8; 8] = [SEC_POSTFIX, 0x01, 4, 0, 9, 10, 11, 12];
+        let trailing: [u8; 4] = [PAD, 0x01, 0, 0];
+
+        let mut with_postfix = Vec::new();
+        with_postfix.extend_from_slice(&prefix);
+        with_postfix.extend_from_slice(&body);
+        with_postfix.extend_from_slice(&postfix);
+        with_postfix.extend_from_slice(&trailing);
+
+        let (group, rest) = extract_secure_submessage_group(&with_postfix).unwrap();
+        assert_eq!(group.len(), 24);
+        assert_eq!(rest, &trailing);
+
+        let mut without_postfix = Vec::new();
+        without_postfix.extend_from_slice(&prefix);
+        without_postfix.extend_from_slice(&body);
+        without_postfix.extend_from_slice(&trailing);
+
+        let (group, rest) = extract_secure_submessage_group(&without_postfix).unwrap();
+        assert_eq!(group.len(), 16);
+        assert_eq!(rest, &trailing);
+    }
+
+    #[test]
+    fn write_raw_rtps_message_and_next_with_raw() {
+        let header = RtpsMessageHeader::new(ProtocolVersion::new(2, 3), [9, 8], [3; 12]);
+        let pad: [u8; 4] = [PAD, 0x01, 0, 0];
+        let sec_prefix: [u8; 12] = [SEC_PREFIX, 0x01, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut buf = Vec::new();
+        write_raw_rtps_message(&header, &[&pad, &sec_prefix], &mut buf);
+
+        let msg = RtpsMessageRead::try_from(buf.as_slice()).unwrap();
+        assert_eq!(msg.submessages_data(), [&pad[..], &sec_prefix[..]].concat());
+
+        let mut iter = msg.submessages();
+        let (sub0, raw0) = iter.next_with_raw().unwrap();
+        assert!(matches!(sub0, RtpsSubmessageReadKind::Pad(_)));
+        assert_eq!(raw0, &pad);
+
+        let (sub1, raw1) = iter.next_with_raw().unwrap();
+        assert!(matches!(sub1, RtpsSubmessageReadKind::SecurePrefix(_)));
+        assert_eq!(raw1, &sec_prefix);
+        assert!(iter.next_with_raw().is_none());
     }
 }

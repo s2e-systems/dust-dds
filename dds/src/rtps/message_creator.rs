@@ -3,7 +3,8 @@ use crate::{
     rtps_messages::{
         error::RtpsMessageResult,
         overall_structure::{
-            RtpsMessageHeader, RtpsMessageWrite, Submessage, Write, write_rtps_message,
+            RtpsMessageHeader, RtpsMessageWrite, Submessage, Write, write_raw_rtps_message,
+            write_rtps_message,
         },
     },
     transport::types::GuidPrefix,
@@ -28,6 +29,15 @@ pub fn write_submessages_into_transport(
 ) {
     let header = RtpsMessageHeader::new(PROTOCOLVERSION, VENDOR_ID_S2E, guid_prefix);
     write_rtps_message(&header, submessages, &mut TransportWrite(writer));
+}
+
+pub fn write_raw_submessages_into_transport(
+    raw_submessages: &[&[u8]],
+    guid_prefix: GuidPrefix,
+    writer: &mut (impl crate::transport::interface::Write + ?Sized),
+) {
+    let header = RtpsMessageHeader::new(PROTOCOLVERSION, VENDOR_ID_S2E, guid_prefix);
+    write_raw_rtps_message(&header, raw_submessages, &mut TransportWrite(writer));
 }
 
 impl<'a> RtpsMessageWrite<'a> {

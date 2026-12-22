@@ -6,7 +6,9 @@ use super::super::{
         Endianness, Submessage, SubmessageHeaderRead, SubmessageHeaderWrite, TryReadFromBytes,
         Write, WriteIntoBytes,
     },
-    submessage_elements::{ParameterList, ParameterListWrite, SerializedDataFragment},
+    submessage_elements::{
+        PID_SENTINEL, ParameterList, ParameterListWrite, SerializedDataFragment,
+    },
     types::{FragmentNumber, SubmessageFlag, SubmessageKind},
 };
 
@@ -23,6 +25,7 @@ pub struct DataFragSubmessageWrite<'a> {
     fragment_size: u16,
     data_size: u32,
     inline_qos: ParameterListWrite,
+    extra_inline_qos: Option<&'a [u8]>,
     serialized_payload: &'a [u8],
 }
 
@@ -54,8 +57,21 @@ impl<'a> DataFragSubmessageWrite<'a> {
             fragment_size,
             data_size,
             inline_qos,
+            extra_inline_qos: None,
             serialized_payload,
         }
+    }
+
+    pub fn with_extra_inline_qos(mut self, extra_inline_qos: &'a [u8]) -> Self {
+        if !extra_inline_qos.is_empty() {
+            self.inline_qos_flag = true;
+            self.extra_inline_qos = Some(extra_inline_qos);
+        }
+        self
+    }
+
+    pub fn extra_inline_qos(&self) -> Option<&'a [u8]> {
+        self.extra_inline_qos
     }
 }
 
@@ -87,6 +103,11 @@ impl Submessage for DataFragSubmessageWrite<'_> {
         self.data_size.write_into_bytes(buf);
         if self.inline_qos_flag {
             self.inline_qos.write_into_bytes(buf);
+            if let Some(extra_inline_qos) = self.extra_inline_qos {
+                extra_inline_qos.write_into_bytes(buf);
+            }
+            PID_SENTINEL.write_into_bytes(buf);
+            [0_u8; 2].write_into_bytes(buf);
         }
         self.serialized_payload.write_into_bytes(buf);
     }

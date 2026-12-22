@@ -4,7 +4,7 @@ use super::super::{
         Submessage, SubmessageHeaderRead, SubmessageHeaderWrite, TryReadFromBytes, Write,
         WriteIntoBytes,
     },
-    submessage_elements::{ParameterList, ParameterListWrite},
+    submessage_elements::{PID_SENTINEL, ParameterList, ParameterListWrite},
     types::{SubmessageFlag, SubmessageKind},
 };
 use crate::{rtps::types::SequenceNumber, transport::types::EntityId};
@@ -19,6 +19,7 @@ pub struct DataSubmessageWrite<'a> {
     writer_id: EntityId,
     writer_sn: SequenceNumber,
     inline_qos: ParameterListWrite,
+    extra_inline_qos: Option<&'a [u8]>,
     serialized_payload: &'a [u8],
 }
 
@@ -44,12 +45,25 @@ impl<'a> DataSubmessageWrite<'a> {
             writer_id,
             writer_sn,
             inline_qos,
+            extra_inline_qos: None,
             serialized_payload,
         }
     }
 
+    pub fn with_extra_inline_qos(mut self, extra_inline_qos: &'a [u8]) -> Self {
+        if !extra_inline_qos.is_empty() {
+            self.inline_qos_flag = true;
+            self.extra_inline_qos = Some(extra_inline_qos);
+        }
+        self
+    }
+
     pub fn inline_qos(&self) -> &ParameterListWrite {
         &self.inline_qos
+    }
+
+    pub fn extra_inline_qos(&self) -> Option<&'a [u8]> {
+        self.extra_inline_qos
     }
 
     pub fn serialized_payload(&self) -> &'a [u8] {
@@ -82,6 +96,11 @@ impl Submessage for DataSubmessageWrite<'_> {
         self.writer_sn.write_into_bytes(buf);
         if self.inline_qos_flag {
             self.inline_qos.write_into_bytes(buf);
+            if let Some(extra_inline_qos) = self.extra_inline_qos {
+                extra_inline_qos.write_into_bytes(buf);
+            }
+            PID_SENTINEL.write_into_bytes(buf);
+            [0_u8; 2].write_into_bytes(buf);
         }
         if self.data_flag || self.key_flag {
             self.serialized_payload.write_into_bytes(buf);
@@ -676,5 +695,49 @@ mod tests {
         let submessage_header = SubmessageHeaderRead::try_read_from_bytes(&mut data).unwrap();
         // Should not panic with this input
         let _ = DataSubmessage::try_from_bytes(&submessage_header, data);
+    }
+
+    #[test]
+    fn data_submessage_write_preserves_extra_inline_qos() {
+        use crate::rtps::cache_change::CacheChangeWrite;
+        use crate::rtps::types::Time;
+        use crate::transport::types::Guid;
+
+        let extra_param: &[u8] = &[
+            0x06, 0x00, 4, 0, // parameterId = 6, length = 4
+            10, 11, 12, 13, // value
+        ];
+        let change = CacheChangeWrite {
+            writer_guid: Guid::new([1; 12], EntityId::new([2, 3, 4], 5)),
+            sequence_number: 7,
+            source_timestamp: Time::new(1, 0),
+            data_value: alloc::sync::Arc::from([1_u8, 2, 3, 4].as_slice()),
+            inline_qos: ParameterListWrite {
+                kind: ChangeKind::Alive,
+                instance_handle: None,
+                original_writer_info: None,
+                coherent_set: None,
+                group_coherent_set: None,
+                group_seq_num: None,
+                writer_group_info: None,
+            },
+        };
+
+        let submsg_write = change
+            .as_data_submessage(EntityId::new([9, 9, 9], 1), EntityId::new([2, 3, 4], 5))
+            .with_extra_inline_qos(extra_param);
+        let bytes = write_submessage_into_bytes_vec(&submsg_write);
+        let mut slice = bytes.as_slice();
+        let hdr = SubmessageHeaderRead::try_read_from_bytes(&mut slice).unwrap();
+        let parsed = DataSubmessage::try_from_bytes(&hdr, slice).unwrap();
+
+        assert!(
+            parsed
+                .inline_qos()
+                .data()
+                .windows(extra_param.len())
+                .any(|w| w == extra_param)
+        );
+        assert_eq!(parsed.serialized_payload(), &[1, 2, 3, 4]);
     }
 }

@@ -164,6 +164,28 @@ pub fn get_instance_handle_from_key_holder_data<'a>(
     Ok(InstanceHandle::new(key))
 }
 
+/// Computes the 16-byte MD5 KeyHash regardless of serialized key size.
+/// Required by DDS Security v1.2 §7.4.4 when `is_key_protected` is `true`.
+pub fn get_md5_key_hash_from_key_holder_data<'a>(
+    key_holder_data: &KeyHolderData<'a>,
+) -> Result<[u8; 16], XTypesError> {
+    let data = serialize_final_without_header(Vec::with_capacity(16), &key_holder_data.0)?;
+    Ok(md5::compute(data).into())
+}
+
+/// Computes the 16-byte MD5 KeyHash for a dynamic data sample using its key holder type.
+/// Required by DDS Security v1.2 §7.4.4 when `is_key_protected` is `true`.
+pub fn get_md5_key_hash_from_dynamic_data_and_key_holder<'a>(
+    value: &DynamicData<'a>,
+    key_holder_type: &KeyHolderType,
+) -> Result<[u8; 16], XTypesError> {
+    if key_holder_type.is_empty() {
+        return Ok([0; 16]);
+    }
+    let key_holder_data = KeyHolderData::from_dynamic_data(value, key_holder_type)?;
+    get_md5_key_hash_from_key_holder_data(&key_holder_data)
+}
+
 pub fn get_instance_handle_from_dynamic_data_and_key_holder<'a>(
     value: &DynamicData<'a>,
     key_holder_type: &KeyHolderType,
@@ -405,5 +427,23 @@ mod tests {
         let expected_hash = md5::compute(expected_bytes);
 
         assert_eq!(instance_handle, InstanceHandle::new(expected_hash.0));
+    }
+
+    #[test]
+    fn test_md5_key_hash_always_hashes_small_key() {
+        #[derive(TypeSupport)]
+        struct SmallKey {
+            #[dust_dds(key)]
+            id: u32,
+        }
+
+        let sample = SmallKey { id: 0x01020304 }.create_dynamic_sample();
+        let key_holder_type = KeyHolderType::new(&sample.r#type());
+
+        let md5_hash =
+            get_md5_key_hash_from_dynamic_data_and_key_holder(&sample, &key_holder_type).unwrap();
+        let expected_hash = md5::compute([0x01, 0x02, 0x03, 0x04]);
+
+        assert_eq!(md5_hash, expected_hash.0);
     }
 }
