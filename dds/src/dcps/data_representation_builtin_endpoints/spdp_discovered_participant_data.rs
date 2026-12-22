@@ -164,10 +164,8 @@ impl BuiltinEndpointSet {
 pub struct BuiltinEndpointQos(pub u32);
 
 impl BuiltinEndpointQos {
-    #[expect(dead_code)]
     pub const BEST_EFFORT_PARTICIPANT_MESSAGE_DATA_READER: u32 = 1 << 29;
 
-    #[expect(dead_code)]
     pub fn new(value: u32) -> Self {
         Self(value)
     }
