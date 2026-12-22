@@ -117,7 +117,7 @@ pub struct RtpsReaderProxy {
 }
 
 impl RtpsReaderProxy {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         remote_reader_guid: Guid,
         remote_group_entity_id: EntityId,

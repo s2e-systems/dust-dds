@@ -103,7 +103,7 @@ impl DcpsParticipantFactory {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn create_participant<
         Auth: Authentication,
         Access: AccessControl,

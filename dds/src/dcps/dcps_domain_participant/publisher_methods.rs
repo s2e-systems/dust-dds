@@ -34,7 +34,7 @@ use crate::{
 };
 
 impl DcpsDomainParticipant {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(skip(
         self,
         dcps_listener,

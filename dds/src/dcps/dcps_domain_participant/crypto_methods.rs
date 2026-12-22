@@ -327,7 +327,7 @@ pub(crate) fn unregister_all_crypto_handles<Crypto: Cryptographic>(
 
 impl DcpsDomainParticipant {
     /// Sends crypto tokens via `BuiltinParticipantVolatileMessageSecureWriter` (Section 7.5.4 & 9.8.10).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn send_volatile_crypto_tokens<Crypto: Cryptographic>(
         &mut self,
         crypto_plugin: &mut Crypto,
@@ -405,7 +405,7 @@ impl DcpsDomainParticipant {
     /// (Sections 9.8.9.1, 9.8.9.2, 9.8.9.3, 9.8.10.1, 9.8.10.2, 9.8.10.3).
     ///
     /// Returns `false` if `register_matched_remote_participant` failed.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn register_matched_remote_participant_crypto<
         Auth: Authentication,
         Access: AccessControl,
@@ -730,7 +730,7 @@ impl DcpsDomainParticipant {
 
     /// Registers a matched remote application DataReader with a local protected DataWriter
     /// and performs Section 9.8.10.2 key exchange.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn register_matched_user_datareader_crypto<
         Auth: Authentication,
         Access: AccessControl,
@@ -818,7 +818,7 @@ impl DcpsDomainParticipant {
 
     /// Registers a matched remote application DataWriter with a local protected DataReader
     /// and performs Section 9.8.10.3 key exchange when `is_submessage_protected == true`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn register_matched_user_datawriter_crypto<
         Auth: Authentication,
         Access: AccessControl,
@@ -1661,7 +1661,6 @@ pub(crate) fn encode_reader_submessage<Crypto: Cryptographic>(
 /// - `Ok(Some(encoded))` if the plugin produced an encoded RTPS message to send.
 /// - `Ok(None)` if no encoding is needed (caller should send the original plain message).
 /// - `Err(())` if encoding failed or a required crypto handle was missing (caller should drop).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_rtps_message_if_needed<Crypto: Cryptographic>(
     plain_rtps_message: &[u8],
     destination_prefix: Option<GuidPrefix>,

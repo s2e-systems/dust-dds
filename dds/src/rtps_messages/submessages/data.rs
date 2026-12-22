@@ -24,7 +24,7 @@ pub struct DataSubmessageWrite<'a> {
 }
 
 impl<'a> DataSubmessageWrite<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         inline_qos_flag: SubmessageFlag,
         data_flag: SubmessageFlag,
@@ -181,7 +181,7 @@ impl<'a> DataSubmessage<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         inline_qos_flag: SubmessageFlag,
         data_flag: SubmessageFlag,

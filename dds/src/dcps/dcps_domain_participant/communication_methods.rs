@@ -761,7 +761,7 @@ impl DcpsDomainParticipant {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn process_builtin_cache_changes<
         Auth: crate::security::plugins::authentication::Authentication,
         Access: crate::security::plugins::access_control::AccessControl,
@@ -2664,7 +2664,7 @@ impl DcpsDomainParticipant {
 
 /// Sends an RTPS message from already-serialized submessage byte slices, applying
 /// `CryptoTransform::encode_rtps_message` when required by `participant_security_config`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn send_raw_rtps_message_secure<Crypto: Cryptographic>(
     guid_prefix: crate::transport::types::GuidPrefix,
     locators: &[crate::transport::types::Locator],
@@ -2721,7 +2721,7 @@ fn send_raw_rtps_message_secure<Crypto: Cryptographic>(
 
 /// Encodes non-interpreter writer submessages when `is_submessage_protected` is `true`,
 /// then sends the resulting RTPS message through `send_raw_rtps_message_secure`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn send_writer_submessages_secure<Crypto: Cryptographic>(
     local_writer_guid: Guid,
     remote_reader_guid: Guid,
@@ -2801,7 +2801,7 @@ fn send_writer_submessages_secure<Crypto: Cryptographic>(
 
 /// Encodes non-interpreter reader submessages when `is_submessage_protected` is `true`,
 /// then sends the resulting RTPS message through `send_raw_rtps_message_secure`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn send_reader_submessages_secure<Crypto: Cryptographic>(
     local_reader_guid: Guid,
     remote_writer_guid: Guid,
@@ -2881,7 +2881,7 @@ fn send_reader_submessages_secure<Crypto: Cryptographic>(
 /// Sends a writer `CacheChangeWrite` as `DATA` or fragmented `DATA_FRAG` submessages,
 /// encoding the payload transiently at send time when `is_payload_protected` is `true`
 /// and discarding `extra_inline_qos` immediately afterwards.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn send_writer_cache_change_secure<Crypto: Cryptographic>(
     local_writer_guid: Guid,
     reader_proxy: &mut RtpsReaderProxy,
@@ -3189,7 +3189,7 @@ pub(crate) fn write_stateful_writer_messages(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn write_stateful_writer_messages_secure<Crypto: Cryptographic>(
     writer: &mut DataWriterEntity<RtpsStatefulWriter>,
     is_payload_protected: bool,
@@ -3242,7 +3242,7 @@ pub(crate) fn write_stateful_writer_messages_secure<Crypto: Cryptographic>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn write_reader_proxy_best_effort<Crypto: Cryptographic>(
     reader_proxy: &mut RtpsReaderProxy,
     local_writer_guid: Guid,
@@ -3283,7 +3283,7 @@ fn write_reader_proxy_best_effort<Crypto: Cryptographic>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn write_reader_proxy_reliable<Crypto: Cryptographic>(
     reader_proxy: &mut RtpsReaderProxy,
     local_writer_guid: Guid,

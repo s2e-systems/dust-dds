@@ -515,7 +515,7 @@ impl DcpsDomainParticipant {
         (min_time, earliest_event)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn handle_timed_event<
         Auth: Authentication,
         Access: crate::security::plugins::access_control::AccessControl,

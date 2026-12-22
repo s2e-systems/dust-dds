@@ -338,7 +338,6 @@ impl BuiltinSubscriber {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn read(
         &mut self,
         data_reader_handle: &InstanceHandle,
@@ -398,7 +397,6 @@ impl BuiltinSubscriber {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn take(
         &mut self,
         data_reader_handle: &InstanceHandle,

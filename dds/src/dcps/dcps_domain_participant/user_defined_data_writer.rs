@@ -66,7 +66,7 @@ impl DerefMut for UserDefinedDataWriter {
 }
 
 impl UserDefinedDataWriter {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         instance_handle: InstanceHandle,
         transport_writer: RtpsStatefulWriter,

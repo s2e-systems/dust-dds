@@ -63,7 +63,7 @@ pub struct TopicEntity {
 }
 
 impl TopicEntity {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         qos: TopicQos,
         type_name: Arc<str>,

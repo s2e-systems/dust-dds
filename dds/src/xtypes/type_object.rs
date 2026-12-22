@@ -1816,7 +1816,7 @@ pub enum MinimalTypeObject {
 /// The TypeObject is the ultimate representation of a type in XTypes, containing complete or minimal type descriptions.
 #[derive(DdsType, Debug, Clone, PartialEq)]
 #[dust_dds(extensibility = "appendable", nested, switch(u8))]
-#[allow(clippy::large_enum_variant)]
+#[expect(clippy::large_enum_variant)]
 pub enum TypeObject {
     /// Complete type representation.
     #[dust_dds(case=EK_COMPLETE)]

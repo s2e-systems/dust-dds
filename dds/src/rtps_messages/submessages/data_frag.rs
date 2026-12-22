@@ -30,7 +30,7 @@ pub struct DataFragSubmessageWrite<'a> {
 }
 
 impl<'a> DataFragSubmessageWrite<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         inline_qos_flag: SubmessageFlag,
         non_standard_payload_flag: SubmessageFlag,
@@ -252,7 +252,7 @@ impl DataFragSubmessage {
 }
 
 impl DataFragSubmessage {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         endianness: Endianness,
         inline_qos_flag: SubmessageFlag,
