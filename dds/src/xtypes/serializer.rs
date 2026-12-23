@@ -1376,6 +1376,48 @@ mod tests {
     extern crate std;
 
     #[test]
+    fn enum_union_discriminator_round_trips() {
+        use crate::xtypes::{
+            data_storage::DataStorageMapping, deserializer::deserialize_top_level_type,
+        };
+
+        #[derive(TypeSupport, Clone)]
+        enum Kind {
+            First,
+            Second,
+            Third,
+        }
+
+        #[derive(TypeSupport, Clone, Debug)]
+        #[dust_dds(switch(Kind))]
+        enum Union {
+            #[dust_dds(case = Kind::Third, default)]
+            Other(i32),
+            #[dust_dds(case = Kind::First, case = Kind::Second)]
+            Both(i32),
+        }
+
+        for serialize in [serialize_cdr1_le, serialize_cdr2_le] {
+            let mut value = Union::Both(42).create_dynamic_sample();
+            value.set_value(0, Kind::Second.into_storage());
+            let bytes = serialize(&value).unwrap();
+            let mut decoded = deserialize_top_level_type(Union::TYPE, &bytes).unwrap();
+            assert!(matches!(
+                Union::create_sample(&mut decoded),
+                Some(Union::Both(42))
+            ));
+
+            let value = Union::Other(17).create_dynamic_sample();
+            let bytes = serialize(&value).unwrap();
+            let mut decoded = deserialize_top_level_type(Union::TYPE, &bytes).unwrap();
+            assert!(matches!(
+                Union::create_sample(&mut decoded),
+                Some(Union::Other(17))
+            ));
+        }
+    }
+
+    #[test]
     fn serialize_basic_types_struct() {
         #[derive(TypeSupport, Clone)]
         struct BasicTypes {
