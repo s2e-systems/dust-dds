@@ -1,5 +1,8 @@
 use crate::parser::{IdlPair, Rule};
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 const MODULE_SEP: &str = "::";
 
@@ -9,6 +12,13 @@ pub struct RustGenerator<'a> {
     writer: &'a mut String,
     /// List of modules to keep track of hierarchy.
     modules: Vec<String>,
+    enums: HashMap<String, Vec<String>>,
+    aliases: HashMap<String, String>,
+    types: HashSet<String>,
+    values: HashMap<String, Option<(String, String)>>,
+    union_enum: Option<String>,
+    union_default: Option<String>,
+    error: Option<String>,
 }
 
 impl<'a> RustGenerator<'a> {
@@ -16,7 +26,18 @@ impl<'a> RustGenerator<'a> {
         Self {
             writer,
             modules: Vec::default(),
+            enums: HashMap::new(),
+            aliases: HashMap::new(),
+            types: HashSet::new(),
+            values: HashMap::new(),
+            union_enum: None,
+            union_default: None,
+            error: None,
         }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     pub fn generate(&mut self, pair: IdlPair) {
@@ -322,6 +343,10 @@ impl<'a> RustGenerator<'a> {
             .clone()
             .find(|p| p.as_rule() == Rule::identifier)
             .expect("Must have an identifier according to the grammar");
+        self.types.insert(
+            self.hierarchical_type_name(identifier.as_str())
+                .into_owned(),
+        );
 
         self.writer
             .push_str("#[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]\n");
@@ -402,6 +427,29 @@ impl<'a> RustGenerator<'a> {
             .find(|p| p.as_rule() == Rule::identifier)
             .expect("Must have an identifier according to the grammar");
 
+        let variants: Vec<String> = inner_pairs
+            .clone()
+            .filter(|p| p.as_rule() == Rule::enumerator)
+            .map(|p| {
+                p.into_inner()
+                    .find(|p| p.as_rule() == Rule::identifier)
+                    .expect("Enumerator identifier")
+                    .as_str()
+                    .to_string()
+            })
+            .collect();
+        let name = self
+            .hierarchical_type_name(identifier.as_str())
+            .into_owned();
+        for variant in &variants {
+            self.values.insert(
+                self.hierarchical_type_name(variant).into_owned(),
+                Some((name.clone(), variant.clone())),
+            );
+        }
+        self.types.insert(name.clone());
+        self.enums.insert(name, variants);
+
         self.writer
             .push_str("#[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]\n");
 
@@ -478,6 +526,10 @@ impl<'a> RustGenerator<'a> {
             .clone()
             .find(|p| p.as_rule() == Rule::identifier)
             .expect("Must have an identifier according to the grammar");
+        self.types.insert(
+            self.hierarchical_type_name(identifier.as_str())
+                .into_owned(),
+        );
 
         let switch_type_spec = inner_pairs
             .clone()
@@ -489,12 +541,68 @@ impl<'a> RustGenerator<'a> {
             .find(|x| x.as_rule() == Rule::switch_body)
             .expect("Must have a switch_body according to the grammar");
 
+        self.union_enum = switch_type_spec
+            .clone()
+            .into_inner()
+            .next()
+            .filter(|p| p.as_rule() == Rule::scoped_name)
+            .and_then(|p| self.resolve_enum(p.as_str()));
+        self.union_default = self.union_enum.as_ref().and_then(|name| {
+            let variants = self.enums.get(name)?;
+            let labels: Vec<&str> = switch_body
+                .clone()
+                .into_inner()
+                .flat_map(|case| {
+                    case.into_inner()
+                        .filter(|p| p.as_rule() == Rule::case_label)
+                })
+                .filter_map(|label| label.into_inner().find(|p| p.as_rule() == Rule::const_expr))
+                .map(|expr| expr.as_str().trim())
+                .collect();
+            variants
+                .iter()
+                .find(|variant| {
+                    !labels.iter().any(|label| {
+                        self.resolve_enum_value(label)
+                            .is_some_and(|(owner, value)| owner == name && value == *variant)
+                    })
+                })
+                .cloned()
+        });
+        if self.union_enum.is_some() && self.union_default.is_none() {
+            let has_default_only = switch_body.clone().into_inner().any(|case| {
+                let labels: Vec<_> = case
+                    .into_inner()
+                    .filter(|p| p.as_rule() == Rule::case_label)
+                    .collect();
+                labels
+                    .iter()
+                    .any(|label| label.as_str().trim_start().starts_with("default"))
+                    && !labels.iter().any(|label| {
+                        label
+                            .clone()
+                            .into_inner()
+                            .any(|p| p.as_rule() == Rule::const_expr)
+                    })
+            });
+            if has_default_only {
+                self.error = Some(format!(
+                    "Union '{}' has no unused enum discriminator for its default branch",
+                    identifier.as_str()
+                ));
+            }
+        }
+
         self.writer
             .push_str("#[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]\n");
         self.writer.push_str("#[allow(non_camel_case_types)]\n");
 
         self.writer.push_str("#[dust_dds(switch(");
-        self.generate(switch_type_spec);
+        if let Some(name) = &self.union_enum {
+            self.writer.push_str(&self.rust_root_path(name));
+        } else {
+            self.generate(switch_type_spec);
+        }
         self.writer.push(')');
 
         let mut attr_meta = Vec::new();
@@ -541,6 +649,8 @@ impl<'a> RustGenerator<'a> {
         self.generate(identifier);
         self.writer.push_str(" {\n");
         self.generate(switch_body);
+        self.union_enum = None;
+        self.union_default = None;
         self.writer.push_str("}\n");
     }
 
@@ -611,6 +721,49 @@ impl<'a> RustGenerator<'a> {
         }
     }
 
+    fn resolve_enum(&self, name: &str) -> Option<String> {
+        let absolute = name.starts_with(MODULE_SEP);
+        let name = name.trim_start_matches(MODULE_SEP);
+        let max_depth = if absolute { 0 } else { self.modules.len() };
+        for depth in (0..=max_depth).rev() {
+            let candidate = self.modules[..depth]
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once(name))
+                .collect::<Vec<_>>()
+                .join(MODULE_SEP);
+            if self.types.contains(&candidate) {
+                let target = self.aliases.get(&candidate).unwrap_or(&candidate);
+                return self.enums.contains_key(target).then(|| target.clone());
+            }
+        }
+        None
+    }
+
+    fn rust_root_path(&self, name: &str) -> String {
+        std::iter::repeat_n("super", self.modules.len())
+            .chain(std::iter::once(name))
+            .collect::<Vec<_>>()
+            .join(MODULE_SEP)
+    }
+
+    fn resolve_enum_value(&self, label: &str) -> Option<&(String, String)> {
+        let absolute = label.starts_with(MODULE_SEP);
+        let label = label.trim_start_matches(MODULE_SEP);
+        let max_depth = if absolute { 0 } else { self.modules.len() };
+        for depth in (0..=max_depth).rev() {
+            let mut scope = self.modules[..depth].join(MODULE_SEP);
+            if !scope.is_empty() {
+                scope.push_str(MODULE_SEP);
+            }
+            scope.push_str(label);
+            if let Some(owner) = self.values.get(&scope) {
+                return owner.as_ref();
+            }
+        }
+        None
+    }
+
     fn switch_type_spec(&mut self, pair: IdlPair) {
         self.generate(
             pair.into_inner()
@@ -627,18 +780,43 @@ impl<'a> RustGenerator<'a> {
 
     fn case(&mut self, pair: IdlPair) {
         self.writer.push_str("#[dust_dds(");
+        let has_case = pair
+            .clone()
+            .into_inner()
+            .filter(|x| x.as_rule() == Rule::case_label)
+            .any(|label| label.into_inner().any(|p| p.as_rule() == Rule::const_expr));
+        if !has_case {
+            if let (Some(name), Some(default)) = (&self.union_enum, &self.union_default) {
+                self.writer.push_str(&format!(
+                    "case = {}::{default}, ",
+                    self.rust_root_path(name)
+                ));
+            }
+        }
         for case_label in pair
             .clone()
             .into_inner()
             .filter(|x| x.as_rule() == Rule::case_label)
         {
             if let Some(c) = case_label
-                .clone()
                 .into_inner()
                 .find(|x| x.as_rule() == Rule::const_expr)
             {
                 self.writer.push_str("case = ");
-                self.writer.push_str(c.as_str());
+                if let Some(name) = &self.union_enum {
+                    let label = c.as_str().trim();
+                    if let Some((_, variant)) = self
+                        .resolve_enum_value(label)
+                        .filter(|(owner, _)| owner == name)
+                    {
+                        self.writer
+                            .push_str(&format!("{}::{variant}", self.rust_root_path(name)));
+                    } else {
+                        self.writer.push_str(label);
+                    }
+                } else {
+                    self.writer.push_str(c.as_str());
+                }
             } else {
                 self.writer.push_str("default");
             }
@@ -987,6 +1165,39 @@ impl<'a> RustGenerator<'a> {
             .find(|p| p.as_rule() == Rule::any_declarators)
             .expect("Must have any_declarators according to grammar");
         for any_declarator in any_declarators.into_inner() {
+            let scoped = if type_spec.as_rule() == Rule::simple_type_spec
+                && any_declarator
+                    .clone()
+                    .into_inner()
+                    .next()
+                    .is_some_and(|p| p.as_rule() == Rule::simple_declarator)
+            {
+                type_spec
+                    .clone()
+                    .into_inner()
+                    .find(|p| p.as_rule() == Rule::scoped_name)
+            } else {
+                None
+            };
+            if let Some(scoped) = scoped {
+                if let Some(target) = self.resolve_enum(scoped.as_str()) {
+                    let alias = self
+                        .hierarchical_type_name(any_declarator.as_str().trim())
+                        .into_owned();
+                    self.aliases.insert(alias, target);
+                }
+            }
+            self.types.insert(
+                self.hierarchical_type_name(
+                    any_declarator
+                        .as_str()
+                        .split('[')
+                        .next()
+                        .unwrap_or("")
+                        .trim(),
+                )
+                .into_owned(),
+            );
             self.writer.push_str("pub type ");
             self.generate(any_declarator);
             self.writer.push('=');
@@ -1213,6 +1424,23 @@ impl<'a> RustGenerator<'a> {
             .find(|p| p.as_rule() == Rule::const_expr)
             .expect("Must have a const_expr according to the grammar");
 
+        let enum_value = const_type
+            .clone()
+            .into_inner()
+            .next()
+            .filter(|p| p.as_rule() == Rule::scoped_name)
+            .and_then(|p| self.resolve_enum(p.as_str()))
+            .and_then(|name| {
+                self.resolve_enum_value(const_expr.as_str().trim())
+                    .filter(|(owner, _)| *owner == name)
+                    .cloned()
+            });
+        self.values.insert(
+            self.hierarchical_type_name(identifier.as_str())
+                .into_owned(),
+            enum_value.clone(),
+        );
+
         let is_octet = match const_type.clone().into_inner().next() {
             Some(p) => p.as_rule() == Rule::octet_type,
             None => false,
@@ -1221,9 +1449,16 @@ impl<'a> RustGenerator<'a> {
         self.writer.push_str("pub const ");
         self.generate(identifier);
         self.writer.push(':');
-        self.generate(const_type);
+        if let Some((name, _)) = &enum_value {
+            self.writer.push_str(&self.rust_root_path(name));
+        } else {
+            self.generate(const_type);
+        }
         self.writer.push('=');
-        if is_octet {
+        if let Some((name, variant)) = enum_value {
+            self.writer
+                .push_str(&format!("{}::{variant}", self.rust_root_path(&name)));
+        } else if is_octet {
             self.writer.push_str("dust_dds::xtypes::bytes::Byte(");
             self.generate(const_expr);
             self.writer.push(')');
@@ -1321,6 +1556,26 @@ mod tests {
         assert_eq!(
             &writer,
             "#[derive(::core::fmt::Debug, ::core::clone::Clone, ::dust_dds::infrastructure::type_support::DdsType)]\npub enum MyEnum {A,B,C,}\n",
+        );
+    }
+
+    #[test]
+    fn enum_default_requires_an_available_discriminator() {
+        let pair = IdlParser::parse(
+            Rule::specification,
+            "enum Kind { A, B }; union U switch (Kind) { case A: long a; case B: long b; default: long c; };",
+        )
+        .unwrap()
+        .next()
+        .unwrap();
+        let mut output = String::new();
+        let mut generator = RustGenerator::new(&mut output);
+        generator.generate(pair);
+        assert!(
+            generator
+                .error()
+                .unwrap()
+                .contains("no unused enum discriminator")
         );
     }
 

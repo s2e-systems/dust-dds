@@ -19,6 +19,9 @@ pub fn compile_idl(idl_filepath: &Path) -> Result<String, String> {
     let mut output = String::new();
     let mut rust_generator = RustGenerator::new(&mut output);
     rust_generator.generate(parsed_idl);
+    if let Some(error) = rust_generator.error() {
+        return Err(error.to_string());
+    }
     Ok(output)
 }
 

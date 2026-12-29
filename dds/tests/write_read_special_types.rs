@@ -16,6 +16,7 @@ use dust_dds::{
         DynamicData, DynamicDataFactory, DynamicTypeBuilderFactory, MemberDescriptor,
         TypeDescriptor,
     },
+    xtypes::{data_storage::DataStorageMapping, type_support::TypeSupport},
 };
 
 #[test]
@@ -1628,4 +1629,42 @@ fn nested_struct_with_sequences_of_optional_and_union() {
         reader.read_next_sample().unwrap().data.as_ref().unwrap(),
         &data
     );
+}
+
+#[test]
+fn enum_discriminator_round_trip_and_multiple_labels() {
+    #[derive(Debug, Clone, DdsType)]
+    enum Kind {
+        First,
+        Second,
+        Third,
+    }
+
+    #[derive(Debug, Clone, DdsType)]
+    #[dust_dds(switch(Kind))]
+    enum Value {
+        #[dust_dds(case = Kind::Third, default)]
+        Other(i32),
+        #[dust_dds(case = Kind::First, case = Kind::Second)]
+        Both(i32),
+    }
+
+    let mut data = Value::Both(42).create_dynamic_sample();
+    assert!(matches!(
+        Value::create_sample(&mut data),
+        Some(Value::Both(42))
+    ));
+
+    let mut data = Value::Both(23).create_dynamic_sample();
+    data.set_value(0, Kind::Second.into_storage());
+    assert!(matches!(
+        Value::create_sample(&mut data),
+        Some(Value::Both(23))
+    ));
+
+    let mut data = Value::Other(17).create_dynamic_sample();
+    assert!(matches!(
+        Value::create_sample(&mut data),
+        Some(Value::Other(17))
+    ));
 }
