@@ -540,6 +540,8 @@ impl DcpsParticipantFactory {
                 now,
                 configuration.domain_tag().to_string(),
                 &mut transport_participant,
+                security.as_mut().map(|s| &mut s.cryptographic_plugin),
+                &crypto_handles,
             )?;
         }
 

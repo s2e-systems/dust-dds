@@ -176,6 +176,8 @@ impl DcpsDomainParticipant {
                     now,
                     self.domain_tag.clone(),
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
                 ))
             }
             DomainParticipantMail::GetParticipantQos(_) => {
@@ -184,9 +186,15 @@ impl DcpsDomainParticipant {
             DomainParticipantMail::SetParticipantListener(p) => DcpsReply::Ok(
                 self.set_domain_participant_listener(p.dcps_listener, p.listener_mask, spawner),
             ),
-            DomainParticipantMail::EnableParticipant(_) => DcpsReply::Ok(
-                self.enable_domain_participant(now, self.domain_tag.clone(), transport_participant),
-            ),
+            DomainParticipantMail::EnableParticipant(_) => {
+                DcpsReply::Ok(self.enable_domain_participant(
+                    now,
+                    self.domain_tag.clone(),
+                    transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
+                ))
+            }
 
             // Topic
             DomainParticipantMail::GetInconsistentTopicStatus(p) => {
@@ -374,6 +382,8 @@ impl DcpsDomainParticipant {
                     timestamp,
                     now,
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
                 ))
             }
             DomainParticipantMail::LookupInstance(m) => DcpsReply::OptionInstanceHandle(
@@ -388,6 +398,8 @@ impl DcpsDomainParticipant {
                     timestamp,
                     now,
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
                 ) {
                     Ok(None) => DcpsReply::Ok(Ok(())),
                     Ok(Some(receiver)) => DcpsReply::PendingWrite(receiver),
@@ -403,6 +415,8 @@ impl DcpsDomainParticipant {
                     timestamp,
                     now,
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
                 ))
             }
             DomainParticipantMail::GetOfferedDeadlineMissedStatus(m) => {

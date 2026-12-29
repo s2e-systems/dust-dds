@@ -32,7 +32,7 @@ use crate::{
         time::{Duration, Time},
     },
     runtime::Spawner,
-    security::plugins::access_control::AccessControl,
+    security::plugins::{access_control::AccessControl, cryptographic::Cryptographic},
     transport::types::{USER_DEFINED_READER_GROUP, USER_DEFINED_TOPIC, USER_DEFINED_WRITER_GROUP},
     xtypes::dynamic_type::DynamicType,
 };
@@ -793,13 +793,15 @@ impl DcpsDomainParticipant {
         Ok(handle.clone())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn set_domain_participant_qos(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn set_domain_participant_qos<Crypto: Cryptographic>(
         &mut self,
         qos: QosKind<DomainParticipantQos>,
         now: Time,
         domain_tag: String,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         let qos = match qos {
             QosKind::Default => DomainParticipantQos::default(),
@@ -808,7 +810,13 @@ impl DcpsDomainParticipant {
 
         self.domain_participant.qos = qos;
         if self.domain_participant.enabled {
-            self.announce_participant(now, domain_tag, transport_participant);
+            self.announce_participant(
+                now,
+                domain_tag,
+                transport_participant,
+                crypto_plugin,
+                crypto_handles,
+            );
         }
         Ok(())
     }
@@ -832,12 +840,14 @@ impl DcpsDomainParticipant {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, transport_participant))]
-    pub fn enable_domain_participant(
+    #[tracing::instrument(skip(self, transport_participant, crypto_plugin, crypto_handles))]
+    pub fn enable_domain_participant<Crypto: Cryptographic>(
         &mut self,
         now: Time,
         domain_tag: String,
         transport_participant: &mut impl crate::transport::interface::RtpsParticipant,
+        crypto_plugin: Option<&mut Crypto>,
+        crypto_handles: &super::crypto_methods::CryptoHandles<Crypto>,
     ) -> DdsResult<()> {
         if !self.domain_participant.enabled {
             for t in &mut self.domain_participant.locally_created_topic_list {
@@ -848,7 +858,13 @@ impl DcpsDomainParticipant {
             self.domain_participant.builtin_subscriber.enable();
             self.domain_participant.enabled = true;
 
-            self.announce_participant(now, domain_tag, transport_participant);
+            self.announce_participant(
+                now,
+                domain_tag,
+                transport_participant,
+                crypto_plugin,
+                crypto_handles,
+            );
         }
 
         Ok(())

@@ -543,6 +543,8 @@ impl DcpsDomainParticipant {
                     announcement_interval,
                     domain_tag.to_string(),
                     transport_participant,
+                    crypto_plugin,
+                    crypto_handles,
                 );
             }
             TimedEvent::ProcessSecurityRetry => {
@@ -567,7 +569,12 @@ impl DcpsDomainParticipant {
                     self.unregister_remote_participant_crypto(prefix, crypto, crypto_handles);
                 }
                 self.remove_discovered_participant(&handle, now);
-                self.process_pending_write_samples(now, transport_participant);
+                self.process_pending_write_samples(
+                    now,
+                    transport_participant,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
+                );
                 self.write_messages_secure(
                     now,
                     transport_participant,
@@ -617,7 +624,12 @@ impl DcpsDomainParticipant {
                         }
                     }
                 }
-                self.process_pending_write_samples(now, transport_participant);
+                self.process_pending_write_samples(
+                    now,
+                    transport_participant,
+                    crypto_plugin.as_deref_mut(),
+                    crypto_handles,
+                );
                 self.write_messages_secure(
                     now,
                     transport_participant,
