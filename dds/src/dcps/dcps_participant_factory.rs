@@ -531,6 +531,7 @@ impl DcpsParticipantFactory {
             domain_participant,
             dcps_sender: participant_sender.clone(),
             domain_tag: configuration.domain_tag().to_string(),
+            participant_lease_duration: configuration.participant_lease_duration().into(),
             enable_type_information: configuration.enable_type_information(),
             security_info,
         };

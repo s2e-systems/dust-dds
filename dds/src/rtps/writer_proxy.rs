@@ -406,6 +406,23 @@ impl RtpsWriterProxy {
         &self.frag_buffer
     }
 
+    /// Fragment numbers of the partly received change `seq_num` that haven't arrived,
+    /// in order. A DATA_FRAG may carry several fragments.
+    pub fn missing_fragments(&self, seq_num: SequenceNumber) -> impl Iterator<Item = u32> + '_ {
+        let fragments = move || {
+            self.frag_buffer
+                .iter()
+                .filter(move |f| f.writer_sn() == seq_num)
+        };
+        let total = fragments().next().map_or(0, total_fragments_expected);
+        (1..=total).filter(move |&n| {
+            !fragments().any(|f| {
+                let start = f.fragment_starting_num();
+                (start..start + f.fragments_in_submessage() as u32).contains(&n)
+            })
+        })
+    }
+
     pub fn is_historical_data_received(&self) -> bool {
         let at_least_one_heartbeat_received = self.last_received_heartbeat_count > 0;
         at_least_one_heartbeat_received && self.missing_changes().count() == 0

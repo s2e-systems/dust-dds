@@ -106,6 +106,75 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
         }
     }
 
+    /// For KEEP_ALL, drop from the per-instance bookkeeping the samples that have left
+    /// the history: acknowledged and pruned, or expired. Without this a KEEP_ALL writer
+    /// counted every sample it ever wrote against RESOURCE_LIMITS and failed with
+    /// OutOfResources for good once it reached max_samples. A KEEP_LAST writer keeps
+    /// counting the last samples of each instance, as its history holds them.
+    fn forget_removed_samples(&mut self) {
+        if self.qos.history.kind != HistoryQosPolicyKind::KeepAll {
+            return;
+        }
+        let changes = &self.changes;
+        for instance in &mut self.registered_instance_info {
+            instance.samples.retain(|sn| {
+                changes
+                    .binary_search_by_key(sn, |c| c.sequence_number)
+                    .is_ok()
+            });
+        }
+    }
+
+    /// Whether a write of `instance_handle` must wait for acknowledgments: the history
+    /// is full, and acknowledgments can make room in it. A reliable KEEP_LAST writer
+    /// waits when the oldest sample of the instance isn't acknowledged yet. A reliable
+    /// KEEP_ALL writer waits when RESOURCE_LIMITS are reached while some sample isn't
+    /// acknowledged (DDS 1.4 §2.2.3.18, up to max_blocking_time: §2.2.2.4.2.11);
+    /// otherwise the write fails with OutOfResources.
+    pub fn must_wait_for_acknowledgments(&mut self, instance_handle: InstanceHandle) -> bool {
+        if self.qos.reliability.kind != ReliabilityQosPolicyKind::Reliable {
+            return false;
+        }
+        self.forget_removed_samples();
+        let instance_samples = self
+            .registered_instance_info
+            .iter()
+            .find(|x| x.instance_handle == instance_handle)
+            .map(|x| &x.samples);
+        match self.qos.history.kind {
+            HistoryQosPolicyKind::KeepLast(depth) => instance_samples
+                .filter(|samples| samples.len() >= depth as usize)
+                .and_then(|samples| samples.front())
+                .is_some_and(|&oldest| !self.transport_writer.is_change_acknowledged(oldest)),
+            HistoryQosPolicyKind::KeepAll => {
+                let limits = &self.qos.resource_limits;
+                let instance_full = match limits.max_samples_per_instance {
+                    Length::Limited(max) => {
+                        instance_samples.is_some_and(|samples| samples.len() >= max as usize)
+                    }
+                    Length::Unlimited => false,
+                };
+                let total_full = match limits.max_samples {
+                    Length::Limited(max) => {
+                        let total: usize = self
+                            .registered_instance_info
+                            .iter()
+                            .map(|x| x.samples.len())
+                            .sum();
+                        total >= max as usize
+                    }
+                    Length::Unlimited => false,
+                };
+                (instance_full || total_full)
+                    && self
+                        .registered_instance_info
+                        .iter()
+                        .flat_map(|x| x.samples.iter())
+                        .any(|&sn| !self.transport_writer.is_change_acknowledged(sn))
+            }
+        }
+    }
+
     pub fn write_w_timestamp(
         &mut self,
         sample_instance_handle: InstanceHandle,
@@ -115,6 +184,7 @@ impl<T: RtpsWriter> DataWriterEntity<T> {
         group_coherent_set: Option<SequenceNumber>,
         group_seq_num: Option<SequenceNumber>,
     ) -> DdsResult<()> {
+        self.forget_removed_samples();
         if !self
             .registered_instance_info
             .iter()
